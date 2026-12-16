@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+"use strict";
+
+/**
+ * The plan of /security:full: the steps of the audit, the estimate, the questions to ask before the start, and the
+ * output directory. It runs Cloudflare's advise.cjs (through the `cloudflare` link of this skill) and keeps the base
+ * audit, or, with --deep, the base audit and the advanced passes. It reads the repository only and starts no agent.
+ *
+ * Usage:
+ *   node plan-full.cjs --repo <dir> [--deep] [--out <dir>] [--scope <path> ...] [--exclude <path> ...] [--json]
+ *                      [--accept-symlinks | --skip-symlinks]
+ *
+ *   --repo <dir>       the checkout to audit
+ *   --deep             add Cloudflare's advanced passes (lifecycle, entry points, dependency parsers, history lens,
+ *                      variant search, chain step). Not advise.cjs `--request deep`, which is the six-phase audit
+ *   --out <dir>        the output directory. Default: ~/security-audits/<repo name>/<YYYY-MM-DD>-full, with -2, -3...
+ *                      when that directory exists. Never inside the audited repository
+ *   --scope, --exclude, --accept-symlinks, --skip-symlinks
+ *                      passed to advise.cjs as they are
+ *   --json             print the plan as JSON
+ *
+ * Exit status: 0 done. 11 the repository has tracked symbolic links and the user has not chosen --accept-symlinks or
+ * --skip-symlinks (advise.cjs prints them). 2 usage error, or an output directory inside the repository.
+ */
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawnSync } = require("child_process");
+
+const CLOUDFLARE = path.join(__dirname, "..", "cloudflare");
+const ADVISE = path.join(CLOUDFLARE, "advise.cjs");
+const { COST } = require(ADVISE);
+const EXIT_SYMLINKS = 11;
+
+// The passes of advise.cjs that /security:full runs only with --deep. Every other step of advise.cjs is the base audit,
+// so that a step that a new upstream version adds is run by default.
+const ADVANCED_STEPS = new Set(["lifecycle pass", "entry-point pass", "dependency parsers", "history lens", "variant search", "chain step"]);
+// The questions of advise.cjs that belong to an advanced pass.
+const ADVANCED_QUESTIONS = [/^May the dependency-parser step/];
+// The first question of advise.cjs, which we write again with the totals of the steps that we keep.
+const START_QUESTION = /^May I start about \d+ agent processes/;
+
+function parseArgs(argv) {
+  const opts = { repo: null, deep: false, out: null, json: false, help: false, pass: [] };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
+    if (arg === "--deep") { opts.deep = true; continue; }
+    if (arg === "--json") { opts.json = true; continue; }
+    if (arg === "--accept-symlinks" || arg === "--skip-symlinks") { opts.pass.push(arg); continue; }
+    if (!["--repo", "--out", "--scope", "--exclude"].includes(arg)) throw new Error(`unknown argument ${arg}`);
+    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
+    const value = argv[i + 1];
+    i += 1;
+    if (arg === "--repo") opts.repo = path.resolve(value);
+    else if (arg === "--out") opts.out = path.resolve(value);
+    else opts.pass.push(arg, value);
+  }
+  if (!opts.help && !opts.repo) throw new Error("--repo is required");
+  return opts;
+}
+
+/** The advice of Cloudflare's advise.cjs, as JSON, or its exit status when it stops. */
+function runAdvise(opts) {
+  const r = spawnSync(process.execPath, [ADVISE, "--repo", opts.repo, "--json", ...opts.pass], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return { status: r.status === null ? 2 : r.status, stderr: r.stderr };
+  return { status: 0, advice: JSON.parse(r.stdout), stderr: r.stderr };
+}
+
+/** The total agents and hours of the steps, with the formula of advise.cjs (COST): 1 check agent after each pass. */
+function totals(steps) {
+  const agents = steps.reduce((n, s) => n + (typeof s.agents === "number" ? s.agents : 0) + (s.check ? COST.checkAgents : 0), 0);
+  const hours = Math.round(((COST.fixedMinutes + (COST.agentMinutes * agents) / COST.parallel) / 60) * 10) / 10;
+  return { agents, hours };
+}
+
+/** The real path of a path that may not exist yet: the real path of its deepest existing parent, and the rest. */
+function realPath(p) {
+  const rest = [];
+  let dir = path.resolve(p);
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) { rest.unshift(path.basename(dir)); dir = path.dirname(dir); }
+  return path.join(fs.realpathSync(dir), ...rest);
+}
+
+function inside(child, parent) {
+  const rel = path.relative(realPath(parent), realPath(child));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** --out, or ~/security-audits/<repo name>/<date>-full, with -2, -3... when a run of the day already has it. */
+function outputDir(opts) {
+  if (opts.out) return opts.out;
+  const base = path.join(os.homedir(), "security-audits", path.basename(realPath(opts.repo)), `${localDate()}-full`);
+  let out = base;
+  for (let n = 2; fs.existsSync(out); n += 1) out = `${base}-${n}`;
+  return out;
+}
+
+function plan(opts) {
+  const out = outputDir(opts);
+  if (inside(out, opts.repo)) throw new Error(`the output directory ${out} is inside the audited repository: choose another one with --out`);
+  const run = runAdvise(opts);
+  if (run.status !== 0) return run;
+  const a = run.advice;
+  const steps = a.steps.filter((s) => opts.deep || !ADVANCED_STEPS.has(s.step)).map((s) => ({ ...s, pass: ADVANCED_STEPS.has(s.step) ? "deep" : "base" }));
+  const leftOut = a.steps.filter((s) => !steps.some((k) => k.step === s.step)).map((s) => s.step);
+  const { agents, hours } = totals(steps);
+  const questions = a.questions.filter((q) => !START_QUESTION.test(q) && (opts.deep || !ADVANCED_QUESTIONS.some((re) => re.test(q))));
+  questions.unshift(`May I start about ${agents} agent processes, ${COST.parallel} at a time, for about ${hours} hours at effort medium (high takes longer)?`);
+  return { status: 0, stderr: run.stderr, plan: { repo: a.repo, out, mode: opts.deep ? "deep" : "base", units: a.units, files: a.files, agents, hours, steps, left_out: leftOut, questions, warnings: a.warnings, symlinks: a.symlinks, accept_symlinks: a.accept_symlinks, skip_symlinks: a.skip_symlinks, threat_model: a.threat_model } };
+}
+
+function render(p) {
+  const lines = [`plan-full: ${p.mode} audit, ${p.units} units, ${p.files} files. Threat model: ${p.threat_model || "no"}.`, `Output directory: ${p.out}`];
+  for (const w of p.warnings) lines.push(`Warning: ${w}`);
+  lines.push("", "Run, in this order:");
+  const flag = p.accept_symlinks ? "--accept-symlinks" : p.skip_symlinks ? "--skip-symlinks" : null;
+  if (flag && p.symlinks.length) lines.push(`  Give ${flag} to unit-review/plan-units.cjs and deps/scan-deps.cjs: the user answered the question on the ${p.symlinks.length} symbolic links.`);
+  p.steps.forEach((s, i) => lines.push(`  ${i + 1}. ${s.step} (${s.doc}): ${typeof s.agents === "number" ? `${s.agents} agent${s.agents === 1 ? "" : "s"}` : s.agents}${s.hours ? `, about ${s.hours} h` : ""}${s.check ? `; ${s.check}` : ""}. Why: ${s.why}.`));
+  if (p.left_out.length) lines.push("", `Left out (add --deep): ${p.left_out.join(", ")}.`);
+  lines.push("", "Ask the user:", ...p.questions.map((q) => `  - ${q}`));
+  return `${lines.join("\n")}\n`;
+}
+
+function main(argv) {
+  let opts;
+  try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`plan-full: ${error.message}\n`); return 2; }
+  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  let result;
+  try { result = plan(opts); } catch (error) { process.stderr.write(`plan-full: ${error.message}\n`); return 2; }
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.status !== 0) return result.status;
+  process.stdout.write(opts.json ? `${JSON.stringify(result.plan, null, 2)}\n` : render(result.plan));
+  return 0;
+}
+
+if (require.main === module) process.exitCode = main(process.argv.slice(2));
+
+module.exports = { ADVANCED_STEPS, parseArgs };
