@@ -40,6 +40,10 @@ const ADVANCED_STEPS = new Set(["lifecycle pass", "entry-point pass", "dependenc
 const ADVANCED_QUESTIONS = [/^May the dependency-parser step/];
 // The first question of advise.cjs, which we write again with the totals of the steps that we keep.
 const START_QUESTION = /^May I start about \d+ agent processes/;
+// Our step before the unit review (scripts/repo-map.cjs): one agent maps the whole repository, and the unit packets
+// and the cross-unit prompts point to its map.
+const MAP_STEP = Object.freeze({ step: "repository map", doc: "scripts/repo-map.cjs", agents: 1, hours: Math.round((COST.agentMinutes / 60) * 10) / 10, pass: "base",
+  why: "one agent reads the whole repository before it is divided into units: the identities the code acts with and their rights, the tools an LLM can call, the places where text is written then read by a prompt, and the outputs. Each unit reviewer and the cross-unit pass get the map, so that a chain whose parts sit in several units is seen" });
 
 function parseArgs(argv) {
   const opts = { repo: null, deep: false, out: null, json: false, help: false, pass: [] };
@@ -109,6 +113,7 @@ function plan(opts) {
   const a = run.advice;
   const steps = a.steps.filter((s) => opts.deep || !ADVANCED_STEPS.has(s.step)).map((s) => ({ ...s, pass: ADVANCED_STEPS.has(s.step) ? "deep" : "base" }));
   const leftOut = a.steps.filter((s) => !steps.some((k) => k.step === s.step)).map((s) => s.step);
+  steps.unshift({ ...MAP_STEP });
   const { agents, hours } = totals(steps);
   const questions = a.questions.filter((q) => !START_QUESTION.test(q) && (opts.deep || !ADVANCED_QUESTIONS.some((re) => re.test(q))));
   questions.unshift(`May I start about ${agents} agent processes, ${COST.parallel} at a time, for about ${hours} hours at effort medium (high takes longer)?`);

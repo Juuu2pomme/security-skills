@@ -64,7 +64,7 @@ test("by default, the full audit is Cloudflare's base audit: unit review, cross-
   const r = planFull(repoWith(APP));
   assert.equal(r.status, 0, r.stderr);
   const steps = stepNames(r.json);
-  assert.deepEqual(steps.slice(0, 3), ["unit review + second check", "cross-unit pass, round 1", "dependency check"]);
+  assert.deepEqual(steps.slice(1, 4), ["unit review + second check", "cross-unit pass, round 1", "dependency check"]);
   for (const step of ADVANCED) assert.ok(!steps.includes(step), `${step} is an advanced pass`);
 });
 
@@ -72,7 +72,7 @@ test("--deep adds Cloudflare's advanced passes after the base steps", () => {
   const r = planFull(repoWith(APP), ["--deep"]);
   assert.equal(r.status, 0, r.stderr);
   const steps = stepNames(r.json);
-  assert.equal(steps[0], "unit review + second check");
+  assert.equal(steps[1], "unit review + second check");
   assert.ok(steps.includes("variant search"));
   assert.equal(steps.at(-1), "chain step");
   assert.ok(!steps.some((s) => /six-phase/.test(s)), "our --deep is not Cloudflare's six-phase request");
@@ -140,7 +140,24 @@ test("without --json, the plan is text for the agent: output directory, steps, p
   });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(r.stdout.includes(path.join(home, "security-audits", "shop", `${today()}-full`)));
-  assert.match(r.stdout, /1\. unit review \+ second check/);
+  assert.match(r.stdout, /1\. repository map \(scripts\/repo-map\.cjs\): 1 agent/);
+  assert.match(r.stdout, /2\. unit review \+ second check/);
   assert.match(r.stdout, /Left out \(add --deep\):.*variant search/);
   assert.match(r.stdout, /Ask the user:\n {2}- May I start about \d+ agent processes/);
+});
+
+test("the plan maps the whole repository with one agent before the unit review, and the estimate counts that agent", () => {
+  const repo = repoWith(APP);
+  for (const args of [[], ["--deep"]]) {
+    const json = planFull(repo, args).json;
+    const steps = stepNames(json);
+    assert.equal(steps[0], "repository map");
+    assert.equal(steps[1], "unit review + second check");
+    const map = json.steps[0];
+    assert.equal(map.agents, 1);
+    assert.match(map.why, /identities/);
+    const counted = json.steps.reduce((n, s) => n + (typeof s.agents === "number" ? s.agents : 0) + (s.check ? 1 : 0), 0);
+    assert.equal(json.agents, counted, "the total is the sum of the steps, map included");
+    assert.match(json.questions[0], new RegExp(`^May I start about ${json.agents} agent processes`));
+  }
 });

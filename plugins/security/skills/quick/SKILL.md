@@ -1,6 +1,6 @@
 ---
 name: quick
-description: Quick security audit of a repository in about five minutes, by a single agent that sees the whole codebase. Runs the stack's dependency audit, plus gitleaks and Semgrep when installed, verifies critical and high findings lightly, and writes a report in French outside the audited repository. Use when the user wants a fast security check of their app, asks "is my app safe?", or wants an audit before shipping.
+description: Quick security audit of a repository in about five minutes, by a single agent that sees the whole codebase. Runs the stack's dependency audit, plus gitleaks and Semgrep when installed, verifies critical and high findings with the light mode of the verification brick, and writes a report in French outside the audited repository. Use when the user wants a fast security check of their app, asks "is my app safe?", or wants an audit before shipping.
 ---
 
 # Quick security audit
@@ -62,18 +62,13 @@ Walk each entry point with the checklist sheets: who can call it, which check en
 
 ## Step 4: light verification of critical and high findings
 
-For every candidate rated critique or haute:
+Call the Skill tool with "element-security:verify-finding" and apply it in **light** mode to every candidate rated critique or haute, as one batch: restate each claim, then trace its data along the real path, naming each protection met with its file and line. Its forbidden excuses apply.
 
-1. **Restate it**: root cause, trigger (the exact request or input), concrete impact, and the attacker level needed (anonymous visitor, any signed-up user, user of another tenant, admin, someone with access to the infrastructure). If you cannot restate it clearly, it is not ready to report.
-2. **Trace the data** from the entry point to the dangerous action along the real path: middleware, route guards, validation, ORM scopes, RLS policies, framework defaults, configuration. Name each protection on the way and say whether it stops the attack, with its file and line.
-
-Then give the light verdict:
+Use its light verdicts in the report:
 
 - `vrai positif` : the path is open from the entry point to the action.
 - `faux positif` : a protection on the real path stops it. Move the finding to the "Écartées" section with that protection's file and line.
-- `à confirmer` : the answer depends on something the repository does not show, usually the deployment fact. Keep the finding at its severity and say what is missing.
-
-Shortcuts that are not allowed: reporting a pattern because it looks dangerous without tracing it; assuming a protection exists without reading it; concluding from similar code elsewhere; rating a finding critical because its class sounds serious.
+- `à confirmer` : the light pass could not settle it. Keep the finding at its severity, say what is missing, and suggest `/security:verify` on it.
 
 Findings rated moyenne or basse are not verified: their verdict is `non vérifiée`.
 

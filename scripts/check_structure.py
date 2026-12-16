@@ -91,7 +91,9 @@ def check_manifests(root, errors):
 
 
 def check_references(root, skills, errors):
-    """Références `plugin:skill` connues et liens Markdown relatifs qui mènent à un fichier."""
+    """Références `plugin:skill` connues, liens Markdown relatifs qui mènent à un fichier,
+    et chaque brique appelée par au moins une commande (une brique que rien n'appelle est morte)."""
+    called = set()
     for md in plugin_files(root):
         if md.suffix != ".md":
             continue
@@ -100,11 +102,16 @@ def check_references(root, skills, errors):
         for ref in SKILL_REF.findall(URL.sub("", text)):
             if ref not in skills:
                 errors.append(f"{rel}: référence inconnue {ref}")
+            elif rel.startswith("plugins/security/"):
+                called.add(ref)
         for target in MD_LINK.findall(FENCE.sub("", text)):
             if re.match(r"^([a-z][a-z0-9+.-]*:|#|/)", target):
                 continue
             if not (md.parent / target.split("#", 1)[0]).exists():
                 errors.append(f"{rel}: lien vers un fichier absent {target}")
+    for ref, skill_md in skills.items():
+        if ref.startswith("element-security:") and ref not in called:
+            errors.append(f"{skill_md.relative_to(root).as_posix()}: brique {ref} appelée par aucune commande")
 
 
 def plugin_skills(root, errors):
@@ -130,14 +137,30 @@ def plugin_skills(root, errors):
 
 
 def check_plugins(root):
-    """Erreurs de cohérence des plugins : manifestes, noms, références croisées, briques masquées."""
+    """Erreurs de cohérence des plugins : manifestes, noms uniques, références croisées, briques masquées et appelées."""
     errors = []
     if not (root / "plugins").is_dir():
         return errors
     check_manifests(root, errors)
     skills = plugin_skills(root, errors)
+    check_unique_names(skills, errors)
     check_references(root, skills, errors)
     return errors
+
+
+def check_unique_names(skills, errors):
+    """Un nom de skill sert une seule fois, tous plugins confondus.
+
+    `npx skills` installe chaque skill sous son nom nu, sans espace de noms : le premier
+    trouvé gagne, et l'autre disparaît sans bruit (d'où `verify-finding` pour la brique).
+    """
+    owners = {}
+    for ref in skills:
+        owners.setdefault(ref.split(":", 1)[1], []).append(ref)
+    for name, refs in sorted(owners.items()):
+        if len(refs) > 1:
+            errors.append(f"nom de skill {name} utilisé plusieurs fois ({', '.join(refs)}) : "
+                          "npx skills n'a pas d'espace de noms")
 
 
 def broken_links(root):
