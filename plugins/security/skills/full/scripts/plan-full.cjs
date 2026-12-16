@@ -4,7 +4,12 @@
 /**
  * The plan of /security:full: the steps of the audit, the estimate, the questions to ask before the start, and the
  * output directory. It runs Cloudflare's advise.cjs (through the `cloudflare` link of this skill) and keeps the base
- * audit, or, with --deep, the base audit and the advanced passes. It reads the repository only and starts no agent.
+ * audit, or, with --deep, the base audit and the advanced passes. It adds our steps: the repository map first
+ * (repo-map.cjs), the chain search last (chain-search.cjs). The second check of each step is ours (second-check.cjs):
+ * the findings of medium and above go to the verification method, 5 in one agent (second-check.cjs BATCH), the low
+ * ones to Cloudflare's checker, 10 in one agent. The estimate counts the check agents of the unit review with the first
+ * size, and states both.
+ * It reads the repository only and starts no agent.
  *
  * Usage:
  *   node plan-full.cjs --repo <dir> [--deep] [--out <dir>] [--scope <path> ...] [--exclude <path> ...] [--json]
@@ -31,6 +36,8 @@ const { spawnSync } = require("child_process");
 const CLOUDFLARE = path.join(__dirname, "..", "cloudflare");
 const ADVISE = path.join(CLOUDFLARE, "advise.cjs");
 const { COST } = require(ADVISE);
+const { LIMITS: MERGE_LIMITS } = require(path.join(CLOUDFLARE, "unit-review", "merge-units.cjs"));
+const SECOND_CHECK = require("./second-check.cjs");
 const EXIT_SYMLINKS = 11;
 
 // The passes of advise.cjs that /security:full runs only with --deep. Every other step of advise.cjs is the base audit,
@@ -44,6 +51,14 @@ const START_QUESTION = /^May I start about \d+ agent processes/;
 // and the cross-unit prompts point to its map.
 const MAP_STEP = Object.freeze({ step: "repository map", doc: "scripts/repo-map.cjs", agents: 1, hours: Math.round((COST.agentMinutes / 60) * 10) / 10, pass: "base",
   why: "one agent reads the whole repository before it is divided into units: the identities the code acts with and their rights, the tools an LLM can call, the places where text is written then read by a prompt, and the outputs. Each unit reviewer and the cross-unit pass get the map, so that a chain whose parts sit in several units is seen" });
+
+// Our second check (scripts/second-check.cjs): the findings of medium and above go to the verification method in
+// batches, the low ones to Cloudflare's checker. The estimate states both batch sizes.
+const VERIFY = Object.freeze({ method: "element-security:verify-finding", from: SECOND_CHECK.METHOD_FLOOR, batch: SECOND_CHECK.BATCH, low: "Cloudflare's checker", low_batch: MERGE_LIMITS.checkFindings });
+const CHECK_TEXT = `then the second check of its new findings: ${VERIFY.from} and above by the verification method, 1 agent for each ${VERIFY.batch}; low by ${VERIFY.low}, 1 agent for each ${VERIFY.low_batch}; none without a new finding (${COST.checkAgents} counted)`;
+// Our chain search (scripts/chain-search.cjs), the last step of the base audit, after every second check.
+const CHAIN_STEP = Object.freeze({ step: "chain search", doc: "scripts/chain-search.cjs", agents: 1, hours: Math.round((COST.agentMinutes / 60) * 10) / 10, pass: "base", check: CHECK_TEXT,
+  why: "after the second checks, one agent looks for attacks that join two or more weaknesses: the confirmed findings, the primitives, the findings that a check refuted or found not to be security (a weakness that a control stops in one place can be a link of another attack), the chains that the checkers proposed, and the chains of the repository map. Then the final report" });
 
 function parseArgs(argv) {
   const opts = { repo: null, deep: false, out: null, json: false, help: false, pass: [] };
@@ -113,20 +128,31 @@ function plan(opts) {
   const a = run.advice;
   const steps = a.steps.filter((s) => opts.deep || !ADVANCED_STEPS.has(s.step)).map((s) => ({ ...s, pass: ADVANCED_STEPS.has(s.step) ? "deep" : "base" }));
   const leftOut = a.steps.filter((s) => !steps.some((k) => k.step === s.step)).map((s) => s.step);
+  for (const s of steps) {
+    if (s.check) s.check = CHECK_TEXT;
+    // Cloudflare counts the check agents of the unit review in its agents: 1 for each 10 expected findings.
+    if (s.step === "unit review + second check" && typeof s.agents === "number") {
+      s.agents = a.units + Math.max(1, Math.ceil((a.units * COST.findingsPerUnit) / VERIFY.batch));
+      s.second_check = `the second check is 1 agent for each ${VERIFY.batch} expected findings (${COST.findingsPerUnit} for each unit), as if all were ${VERIFY.from} or above`;
+    }
+  }
   steps.unshift({ ...MAP_STEP });
+  steps.push({ ...CHAIN_STEP });
   const { agents, hours } = totals(steps);
   const questions = a.questions.filter((q) => !START_QUESTION.test(q) && (opts.deep || !ADVANCED_QUESTIONS.some((re) => re.test(q))));
-  questions.unshift(`May I start about ${agents} agent processes, ${COST.parallel} at a time, for about ${hours} hours at effort medium (high takes longer)?`);
-  return { status: 0, stderr: run.stderr, plan: { repo: a.repo, out, mode: opts.deep ? "deep" : "base", units: a.units, files: a.files, agents, hours, steps, left_out: leftOut, questions, warnings: a.warnings, symlinks: a.symlinks, accept_symlinks: a.accept_symlinks, skip_symlinks: a.skip_symlinks, threat_model: a.threat_model } };
+  questions.unshift(`May I start about ${agents} agent processes, ${COST.parallel} at a time, for about ${hours} hours at effort medium (high takes longer)? This counts ${VERIFY.batch} findings of ${VERIFY.from} severity and above in each agent of the second check.`);
+  return { status: 0, stderr: run.stderr, plan: { repo: a.repo, out, mode: opts.deep ? "deep" : "base", units: a.units, files: a.files, agents, hours, second_check: { ...VERIFY }, steps, left_out: leftOut, questions, warnings: a.warnings, symlinks: a.symlinks, accept_symlinks: a.accept_symlinks, skip_symlinks: a.skip_symlinks, threat_model: a.threat_model } };
 }
 
 function render(p) {
   const lines = [`plan-full: ${p.mode} audit, ${p.units} units, ${p.files} files. Threat model: ${p.threat_model || "no"}.`, `Output directory: ${p.out}`];
   for (const w of p.warnings) lines.push(`Warning: ${w}`);
+  const v = p.second_check;
+  lines.push(`Second check: ${v.from} and above by ${v.method}, ${v.batch} findings per agent; low by ${v.low}, ${v.low_batch} per agent.`);
   lines.push("", "Run, in this order:");
   const flag = p.accept_symlinks ? "--accept-symlinks" : p.skip_symlinks ? "--skip-symlinks" : null;
   if (flag && p.symlinks.length) lines.push(`  Give ${flag} to unit-review/plan-units.cjs and deps/scan-deps.cjs: the user answered the question on the ${p.symlinks.length} symbolic links.`);
-  p.steps.forEach((s, i) => lines.push(`  ${i + 1}. ${s.step} (${s.doc}): ${typeof s.agents === "number" ? `${s.agents} agent${s.agents === 1 ? "" : "s"}` : s.agents}${s.hours ? `, about ${s.hours} h` : ""}${s.check ? `; ${s.check}` : ""}. Why: ${s.why}.`));
+  p.steps.forEach((s, i) => lines.push(`  ${i + 1}. ${s.step} (${s.doc}): ${typeof s.agents === "number" ? `${s.agents} agent${s.agents === 1 ? "" : "s"}` : s.agents}${s.hours ? `, about ${s.hours} h` : ""}${s.second_check ? `; ${s.second_check}` : ""}${s.check ? `; ${s.check}` : ""}. Why: ${s.why}.`));
   if (p.left_out.length) lines.push("", `Left out (add --deep): ${p.left_out.join(", ")}.`);
   lines.push("", "Ask the user:", ...p.questions.map((q) => `  - ${q}`));
   return `${lines.join("\n")}\n`;
@@ -146,4 +172,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { ADVANCED_STEPS, parseArgs };
+module.exports = { ADVANCED_STEPS, VERIFY, parseArgs };

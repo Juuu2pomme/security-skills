@@ -74,7 +74,7 @@ test("--deep adds Cloudflare's advanced passes after the base steps", () => {
   const steps = stepNames(r.json);
   assert.equal(steps[1], "unit review + second check");
   assert.ok(steps.includes("variant search"));
-  assert.equal(steps.at(-1), "chain step");
+  assert.equal(steps.at(-2), "chain step", "Cloudflare's chain step, before our chain search");
   assert.ok(!steps.some((s) => /six-phase/.test(s)), "our --deep is not Cloudflare's six-phase request");
 });
 
@@ -159,5 +159,34 @@ test("the plan maps the whole repository with one agent before the unit review, 
     const counted = json.steps.reduce((n, s) => n + (typeof s.agents === "number" ? s.agents : 0) + (s.check ? 1 : 0), 0);
     assert.equal(json.agents, counted, "the total is the sum of the steps, map included");
     assert.match(json.questions[0], new RegExp(`^May I start about ${json.agents} agent processes`));
+  }
+});
+
+test("the estimate states the second check: medium and above by the verification method in batches, low by Cloudflare's checker", () => {
+  const repo = repoWith(APP);
+  for (const args of [[], ["--deep"]]) {
+    const json = planFull(repo, args).json;
+    assert.deepEqual(json.second_check, { method: "element-security:verify-finding", from: "medium", batch: 5, low: "Cloudflare's checker", low_batch: 10 });
+    const unit = json.steps.find((s) => s.step === "unit review + second check");
+    assert.equal(unit.agents, json.units + Math.max(1, Math.ceil((json.units * 0.8) / 5)), "one check agent for each 5 findings the units are expected to give");
+    for (const s of json.steps.filter((x) => x.check)) assert.match(s.check, /verification method, 1 agent for each 5; low .*1 agent for each 10/);
+    assert.match(json.questions[0], /5 findings of medium severity and above in each agent of the second check/);
+  }
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  const text = spawnSync(process.execPath, [SCRIPT, "--repo", repo], { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home, SECURITY_AUDIT_CONTAINER: "1" } }).stdout;
+  assert.match(text, /Second check: medium and above by element-security:verify-finding, 5 findings per agent; low by Cloudflare's checker, 10 per agent\./);
+});
+
+test("the base audit ends with a chain search after the second checks, with one agent counted", () => {
+  const repo = repoWith(APP);
+  for (const args of [[], ["--deep"]]) {
+    const json = planFull(repo, args).json;
+    const last = json.steps.at(-1);
+    assert.equal(last.step, "chain search");
+    assert.equal(last.pass, "base");
+    assert.equal(last.agents, 1);
+    assert.match(last.why, /refuted/);
+    assert.match(last.why, /repository map/);
+    assert.ok(last.check, "its new findings get the second check");
   }
 });
