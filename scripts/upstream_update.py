@@ -12,6 +12,7 @@ Elle s'arrête si :
   raison arrête déjà la mise à jour n'ajoute rien ;
 - `outside` : la différence touche un fichier hors de `upstream/cloudflare/` et `upstream/vibe-security/` ;
 - `binary` : un fichier binaire change (illisible, donc non vérifiable) ;
+- `symlink` : un lien symbolique apparaît ou change de cible (il peut pointer hors du dossier) ;
 - `unreadable` : le texte reçu n'est pas une différence git ;
 - `network`, `write`, `command` : un script gagne un appel réseau, une écriture de fichier ou une
   commande système (voir plus bas).
@@ -37,7 +38,7 @@ Heuristiques des scripts, volontairement prudentes : dans le doute, on s'arrête
   dynamiques, `vm`, `subprocess`, `os.system`, `os.popen`, `__import__`, `importlib`, `pickle`,
   `ctypes`. `exec(` compte même quand c'est `RegExp.exec` : faux positif accepté. Dans un shell, un
   `Dockerfile`, un `Makefile` ou un fichier exécutable sans extension de code, toute ligne ajoutée
-  qui n'est ni vide ni un commentaire est une commande.
+  qui n'est ni vide ni un commentaire est une commande, et rendre un fichier exécutable en est une.
 
 Conséquence : les scripts de Cloudflare écrivent des fichiers, appellent le réseau et lancent git ;
 presque toute modification d'un de ces scripts ouvre une PR au lieu de fusionner. Seules les
@@ -128,6 +129,7 @@ class FileChange:
     path: str
     added: list = dataclasses.field(default_factory=list)
     executable: bool = False
+    symlink: bool = False
     binary: bool = False
 
 
@@ -155,7 +157,9 @@ def parse_diff(diff):
             if line.startswith("+"):
                 current.added.append(line[1:])
         elif line.startswith(("new file mode ", "new mode ")):
-            current.executable = line.rstrip().endswith("755")
+            mode = line.rstrip().rsplit(" ", 1)[-1]
+            current.executable = mode == "100755"
+            current.symlink = mode == "120000"
         elif line.startswith(("Binary files ", "GIT binary patch")):
             current.binary = True
     return files
@@ -201,6 +205,9 @@ def decide(diff, conflicts, ci):
         if change.binary:
             reasons.append(Reason("binary", change.path))
             continue
+        if change.symlink:
+            reasons.append(Reason("symlink", change.path, change.added[0] if change.added else ""))
+            continue
         file_kind = _kind_of_file(change)
         if file_kind == "other":
             continue
@@ -210,8 +217,8 @@ def decide(diff, conflicts, ci):
                 reasons.append(Reason(kind, change.path, line))
         if file_kind == "shell" and not any(r.kind == "command" and r.path == change.path for r in reasons):
             line = _first_command_line(change.added)
-            if line is not None:
-                reasons.append(Reason("command", change.path, line))
+            if line is not None or change.executable:
+                reasons.append(Reason("command", change.path, line or "fichier rendu exécutable"))
     # A CI skipped because the update already stopped adds nothing; otherwise anything but green stops.
     if ci != "success" and not (ci == "skipped" and reasons):
         reasons.append(Reason("ci", detail=ci or "inconnu"))
@@ -223,6 +230,7 @@ REASON_TEXT = {
     "ci": "CI pas verte ({detail})",
     "outside": "fichier hors des dossiers miroirs : `{path}`",
     "binary": "fichier binaire, illisible : `{path}`",
+    "symlink": "lien symbolique ajouté ou modifié : `{path}` vers `{detail}`",
     "unreadable": "différence illisible : {detail}",
     "network": "appel réseau ajouté dans `{path}` : `{detail}`",
     "write": "écriture de fichier ajoutée dans `{path}` : `{detail}`",

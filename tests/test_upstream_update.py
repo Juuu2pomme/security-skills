@@ -193,6 +193,29 @@ class UnexpectedChange(unittest.TestCase):
         self.assertFalse(decision.merge)
         self.assertEqual(kinds(decision), ["binary"])
 
+    def test_symlink_stops(self):
+        path = "upstream/cloudflare/skills/security-audit/advise.cjs"
+        diff = "\n".join([
+            f"diff --git a/{path} b/{path}",
+            "new file mode 120000",
+            "index 0000000..1111111",
+            "--- /dev/null",
+            f"+++ b/{path}",
+            "@@ -0,0 +1 @@",
+            "+../../../../../.ssh/config",
+            "\\ No newline at end of file",
+        ]) + "\n"
+        decision = decide(diff, conflicts=[], ci="success")
+        self.assertFalse(decision.merge)
+        self.assertEqual(kinds(decision), ["symlink"])
+
+    def test_file_made_executable_without_content_change_stops(self):
+        path = "upstream/vibe-security/README.md"
+        diff = f"diff --git a/{path} b/{path}\nold mode 100644\nnew mode 100755\n"
+        decision = decide(diff, conflicts=[], ci="success")
+        self.assertFalse(decision.merge)
+        self.assertEqual(kinds(decision), ["command"])
+
     def test_text_that_is_not_a_git_diff_stops(self):
         decision = decide("some unexpected output\n", conflicts=[], ci="success")
         self.assertFalse(decision.merge)
