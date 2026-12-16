@@ -33,10 +33,30 @@ const MARKER = "=== MAP DATA ===";
 const EXIT_NO_MAP = 3;
 // The starting points that the prompt lists, and the bytes of a file that the scan of words reads.
 const LIMITS = Object.freeze({ startingPoints: 40, scanBytes: 256 * 1024, entries: 80, steps: 12, text: 400 });
-// Words of code that calls a language model or gives it tools.
-const MODEL_WORDS = /\b(openai|anthropic|langchain|llamaindex|ollama|gemini|mistral|bedrock|vertexai|huggingface|chat\.completions|messages\.create|generateText|streamText|tool_choice|function_call|tool_calls|mcp|modelcontextprotocol|embeddings?|system_?prompt)\b/gi;
+// Words of code that calls a language model or gives it tools. A word counts only whole (see wordCount).
+const MODEL_WORDS = /(openai|anthropic|langchain|llamaindex|ollama|gemini|mistral|bedrock|vertexai|huggingface|chat\.completions|messages\.create|generateText|streamText|tool_choice|function_call|tool_calls|mcp|modelcontextprotocol|embeddings?|system_?prompt)/gi;
 // Words of code that loads a credential or acts with a role.
-const IDENTITY_WORDS = /(service_?role|api_?key|secret_?key|access_?token|client_?secret|private_?key|credentials?|bearer|GITHUB_TOKEN|AWS_[A-Z_]+|GOOGLE_APPLICATION_CREDENTIALS|serviceAccount|createClient|IAM|assume_?role)/gi;
+const IDENTITY_WORDS = /(service_?role|api_?keys?|secret_?keys?|access_?tokens?|client_?secrets?|private_?keys?|credentials?|bearer|GITHUB_TOKEN|AWS_[A-Z_]+|GOOGLE_APPLICATION_CREDENTIALS|serviceAccount|createClient|IAM|assume_?role)/gi;
+
+const isAlnum = (c) => /[A-Za-z0-9]/.test(c || "");
+const isUpper = (c) => /[A-Z]/.test(c || "");
+
+/**
+ * The matches of `re` in `text` that are whole words: the neighbour on each side is not a letter or a digit, or a
+ * camelCase hump starts there (`openaiApiKey`, `serviceAccountKey`). `_` separates words (`SUPABASE_SERVICE_ROLE_KEY`);
+ * `diameter`, `William` and `LAWS_COUNT` hold no `IAM` or `AWS_`.
+ */
+function wordCount(text, re) {
+  let count = 0;
+  for (const m of text.matchAll(re)) {
+    const before = text[m.index - 1];
+    const after = text[m.index + m[0].length];
+    const left = !isAlnum(before) || (!isUpper(before) && isUpper(m[0][0]));
+    const right = !isAlnum(after) || isUpper(after);
+    if (left && right) count += 1;
+  }
+  return count;
+}
 
 const INSTRUCTIONS = `# Repository map before a security audit
 
@@ -114,7 +134,7 @@ function scopeFiles(opts) {
   return all.filter((f) => (!opts.scope.length || opts.scope.some((s) => under(f, s))) && !opts.exclude.some((s) => under(f, s)));
 }
 
-/** The files whose words match `re`, the most hits first. Symbolic links and binary files are not read. */
+/** The files whose words match `re`, the most hits first. Symbolic links, binary and unreadable files are not read. */
 function wordHits(repo, files, re) {
   const hits = [];
   for (const file of files) {
@@ -122,12 +142,14 @@ function wordHits(repo, files, re) {
     let stat;
     try { stat = fs.lstatSync(full); } catch { continue; }
     if (!stat.isFile()) continue;
-    const fd = fs.openSync(full, "r");
     const buffer = Buffer.alloc(Math.min(stat.size, LIMITS.scanBytes));
-    fs.readSync(fd, buffer, 0, buffer.length, 0);
-    fs.closeSync(fd);
+    let fd;
+    try {
+      fd = fs.openSync(full, "r");
+      fs.readSync(fd, buffer, 0, buffer.length, 0);
+    } catch { continue; } finally { if (fd !== undefined) fs.closeSync(fd); }
     if (buffer.includes(0)) continue;
-    const count = (buffer.toString("utf8").match(re) || []).length;
+    const count = wordCount(buffer.toString("utf8"), re);
     if (count) hits.push({ file, count });
   }
   return hits.sort((a, b) => b.count - a.count || (a.file < b.file ? -1 : 1));
@@ -142,7 +164,7 @@ function writePrompt(opts) {
   const name = (f) => `\`${gate.cleanText(f, 300)}\``;
   const list = (hits) => (hits.length ? hits.slice(0, LIMITS.startingPoints).map((h) => `- ${name(h.file)} (${h.count})`) : ["- none"]);
   const out = [classes.withParts(INSTRUCTIONS, { MARKER, BUDGET: 80 }, opts.skill), "", MARKER, "", "## Repository", ""];
-  out.push(`- Checkout: \`${opts.repo}\`. Commit: ${commit ? `\`${commit}\`` : "none"}.`);
+  out.push(`- Checkout: ${name(opts.repo)}. Commit: ${commit ? `\`${commit}\`` : "none"}.`);
   out.push(`- Scope: ${opts.scope.length ? opts.scope.map(name).join(", ") : "the whole repository"}${opts.exclude.length ? `, without ${opts.exclude.map(name).join(", ")}` : ""}. ${files.length} tracked files.`);
   out.push("", "## Starting points", "", "These lists come from words of the files, not from a reading: they miss files, and they hold files that do not matter. The number is the count of words.", "");
   out.push("Files whose words name a language model, an agent, or a tool:", "", ...list(wordHits(opts.repo, files, MODEL_WORDS)), "");
