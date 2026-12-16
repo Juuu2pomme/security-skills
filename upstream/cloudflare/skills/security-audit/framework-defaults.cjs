@@ -77,7 +77,7 @@ function frameworkSection(files, dir = __dirname, target = "unit") {
     .filter((p) => p.files.length).sort((a, b) => b.files.length - a.files.length || a.order - b.order);
   // security-skills hook (UPSTREAM.md): the same choice and cuts, a section of ours takes the place of the one it
   // replaces, and each section cut or left out is named (`left`).
-  return require("./security-skills/rubrics.cjs").fitFrameworks({ found, limits: FRAMEWORK_LIMITS, build: (list) => render(intro, list, target) });
+  return require("./security-skills/rubrics.cjs").fitFrameworks({ found, dir, limits: FRAMEWORK_LIMITS, build: (list) => render(intro, list, target) });
 }
 
 module.exports = { FILE, FRAMEWORK_LIMITS, frameworkParts, frameworkSection };

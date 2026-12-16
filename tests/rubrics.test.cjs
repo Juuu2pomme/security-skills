@@ -169,3 +169,15 @@ test("a framework section beyond the limit of a unit is named in the packet and 
   assert.equal(left[0].reason, "limit");
   assert.match(instructions(packet), new RegExp(`^- framework defaults of ${left[0].rubric.replace(".", "\\.")} left out`, "m"));
 });
+
+test("a Replaces: line of one skill directory does not reach the framework sections of another", () => {
+  const { frameworkSection } = require(path.join(SKILL, "framework-defaults.cjs"));
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "rubrics-skill-"));
+  fs.copyFileSync(path.join(SKILL, "FRAMEWORK-DEFAULTS.md"), path.join(other, "FRAMEWORK-DEFAULTS.md"));
+  fs.mkdirSync(path.join(other, "security-skills"));
+  fs.writeFileSync(path.join(other, "security-skills", "FRAMEWORK-DEFAULTS.md"),
+    "# Ours\n\n## Vercel\nFiles: vercel.json\n\n- Preview deployments are public unless protection is on.\n");
+  const files = [{ path: "vercel.json", text: "{ \"cleanUrls\": true }\n" }];
+  assert.deepEqual(frameworkSection(files, SKILL).chosen.map((c) => c.framework), ["Vercel"]);
+  assert.deepEqual(frameworkSection(files, other).chosen.map((c) => c.framework), ["Other serverless and static-hosting platforms", "Vercel"]);
+});

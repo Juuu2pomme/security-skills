@@ -213,7 +213,8 @@ function leftOutLines(lenses) {
 
 const FRAMEWORKS_FILE = "security-skills/FRAMEWORK-DEFAULTS.md";
 
-// The sections of FRAMEWORKS_FILE that take the place of another section when both are found: name -> other name.
+// For each skill directory, the sections of its FRAMEWORKS_FILE that take the place of another section when both are
+// found: dir -> (name -> other name). Per directory, as frameworkParts caches its sections.
 const REPLACES = new Map();
 
 /**
@@ -227,26 +228,29 @@ function withFrameworks(blocks, dir) {
   if (!fs.existsSync(file)) return blocks;
   const ours = fs.readFileSync(file, "utf8").split(/\n(?=## )/).slice(1);
   const nameOf = (block) => block.split("\n")[0].replace(/^## /, "").trim();
+  const replaces = new Map();
   for (const block of ours) {
-    const replaces = block.split("\n").find((l) => l.startsWith("Replaces:"));
-    if (!replaces) continue;
-    const other = replaces.slice(9).trim();
+    const line = block.split("\n").find((l) => l.startsWith("Replaces:"));
+    if (!line) continue;
+    const other = line.slice(9).trim();
     if (!blocks.slice(1).some((b) => nameOf(b) === other)) throw new Error(`${FRAMEWORKS_FILE}: ${nameOf(block)} replaces ${other}, which FRAMEWORK-DEFAULTS.md does not have`);
-    REPLACES.set(nameOf(block), other);
+    replaces.set(nameOf(block), other);
   }
+  REPLACES.set(dir, replaces);
   return [...blocks, ...ours];
 }
 
 /**
  * The hook of frameworkSection (framework-defaults.cjs). `found` holds every section whose configuration is in the
- * unit, in the order of Cloudflare's choice; a section that one of ours replaces leaves it. Then Cloudflare's choice
+ * unit, in the order of Cloudflare's choice; a section that one of ours in the skill directory `dir` replaces leaves it. Then Cloudflare's choice
  * and cuts: at most limits.frameworks frameworks and limits.supplements supplements; over limits.bytes the
  * supplements shrink and leave first, then the last framework leaves, then the last defaults of a framework that is
  * alone. Returns { text, chosen } as frameworkSection did, and `left` for each section that the limits or the cap cut
  * or left out: [{ rubric, kind: "framework", status, reason, parts? }].
  */
-function fitFrameworks({ found, limits, build }) {
-  const replaced = new Set(found.filter((f) => REPLACES.has(f.name)).map((f) => REPLACES.get(f.name)));
+function fitFrameworks({ found, dir, limits, build }) {
+  const replaces = REPLACES.get(dir) || new Map();
+  const replaced = new Set(found.filter((f) => replaces.has(f.name)).map((f) => replaces.get(f.name)));
   found = found.filter((f) => !replaced.has(f.name));
   let picks = found.filter((p) => !p.supplement).slice(0, limits.frameworks);
   let extras = found.filter((p) => p.supplement).slice(0, limits.supplements);
