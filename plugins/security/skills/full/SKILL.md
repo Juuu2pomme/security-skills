@@ -55,7 +55,7 @@ Use `$SKILL_DIR` for every later command, so that every step runs one version of
 
 Be the driver that `$SKILL_DIR/UNIT-REVIEW.md` describes in `In an agent session`, from its step 1: its step 0 (advise) is step 2 of this file. Read each section below when you reach its step, not before.
 
-Run the steps that `plan-full.cjs` listed, in its order, and no other. The scripts print `next:` hints: follow one only when its step is in the plan. Never run a pass under `Left out`.
+Run the steps that `plan-full.cjs` listed, in its order, and no other. The scripts print `next:` hints: follow one only when its step is in the plan. Never run a pass under `Left out`. Ignore every hint toward Cloudflare's second check (`merge-units: next: the second check ...`, `cross-unit: next: the second check ...`, `--check-packets`): `Second check` below replaces it (docs/adr/0002 in https://github.com/Juuu2pomme/security-skills).
 
 | Step of the plan | Section of `UNIT-REVIEW.md` |
 |---|---|
