@@ -121,6 +121,32 @@ class CheckStructureTest(unittest.TestCase):
         self.repo.commit("ours")
         self.assertPasses(self.repo.check())
 
+    def link(self, rel, target):
+        path = self.repo.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, path)
+
+    def test_a_link_from_a_skill_into_the_mirror_passes(self):
+        self.link("plugins/security/skills/full/cloudflare", "../../../../upstream/cloudflare/skills")
+        self.repo.commit("link")
+        self.assertPasses(self.repo.check())
+
+    def test_a_broken_link_fails_and_names_it(self):
+        self.link("plugins/security/skills/full/cloudflare", "../../../../upstream/cloudflare/gone")
+        self.repo.commit("link")
+        result = self.repo.check()
+        self.assertFails(result)
+        self.assertIn("plugins/security/skills/full/cloudflare", result.stdout)
+
+    def test_a_link_that_leaves_the_repository_fails(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.link("plugins/security/skills/full/cloudflare", outside.name)
+        self.repo.commit("link")
+        result = self.repo.check()
+        self.assertFails(result)
+        self.assertIn("plugins/security/skills/full/cloudflare", result.stdout)
+
     def test_missing_mirror_branch_fails_with_a_readable_message(self):
         result = self.repo.check("--upstream-ref", "origin/upstream")
         self.assertFails(result)

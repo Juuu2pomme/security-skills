@@ -2,7 +2,9 @@
 """Contrôle de structure du dépôt.
 
 Vérifie que les fichiers sous `upstream/` sont identiques à ceux de la branche miroir,
-sauf ceux listés dans la section « Points d'accroche » de UPSTREAM.md.
+sauf ceux listés dans la section « Points d'accroche » de UPSTREAM.md, et que chaque lien
+symbolique suivi hors de `upstream/` mène à un fichier du dépôt (un plugin installé n'emporte
+que les liens qui restent dans le dépôt).
 """
 import argparse
 import pathlib
@@ -41,6 +43,21 @@ def changed_upstream_files(root, ref):
     return sorted(set(changed))
 
 
+def broken_links(root):
+    """Liens symboliques suivis hors de MIRROR_DIR qui sont cassés ou sortent du dépôt."""
+    errors = []
+    for line in git(root, "ls-files", "-s").splitlines():
+        meta, path = line.split("\t", 1)
+        if not meta.startswith("120000") or path.startswith(f"{MIRROR_DIR}/"):
+            continue
+        target = (root / path).resolve()
+        if not target.is_relative_to(root.resolve()):
+            errors.append(f"{path}: lien qui sort du dépôt")
+        elif not target.exists():
+            errors.append(f"{path}: lien cassé")
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--upstream-ref", default="upstream", help="référence de la branche miroir")
@@ -64,6 +81,8 @@ def main():
         if path in hooks:
             continue
         errors.append(f"{path}: diffère de {args.upstream_ref} sans figurer dans les points d'accroche")
+
+    errors += broken_links(root)
 
     for e in errors:
         print(f"[ERROR] {e}")
