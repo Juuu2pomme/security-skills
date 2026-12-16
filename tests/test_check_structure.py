@@ -5,9 +5,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import json
 import textwrap
 import unittest
 
+PLUGINS = ("security", "element-security")
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "check_structure.py"
 
 GIT_ENV = {
@@ -58,6 +60,26 @@ class FakeRepo:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    def link(self, rel, target):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def skill(self, plugin, folder, front):
+        self.write(f"plugins/{plugin}/skills/{folder}/SKILL.md", f"---\n{front}\n---\n\nBody.\n")
+
+    def write_plugins(self):
+        """A valid layout of our two plugins: manifests, one command, one hidden brick."""
+        self.write(".claude-plugin/marketplace.json", json.dumps({
+            "name": "security-skills",
+            "plugins": [{"name": p, "source": f"./plugins/{p}"} for p in PLUGINS],
+        }))
+        for p in PLUGINS:
+            self.write(f"plugins/{p}/.claude-plugin/plugin.json", json.dumps({"name": p}))
+        self.skill("security", "quick", "name: quick\ndescription: Quick audit.")
+        self.skill("element-security", "checklist",
+                   "name: checklist\ndescription: Common checklist.\nuser-invocable: false")
 
     def commit(self, message):
         self.git("add", "-A")
@@ -117,7 +139,7 @@ class CheckStructureTest(unittest.TestCase):
         self.assertFails(self.repo.check())
 
     def test_our_own_files_outside_the_mirror_are_free(self):
-        self.repo.write("plugins/security/skills/quick/SKILL.md", "---\nname: quick\n---\n")
+        self.repo.write_plugins()
         self.repo.commit("ours")
         self.assertPasses(self.repo.check())
 
@@ -126,6 +148,93 @@ class CheckStructureTest(unittest.TestCase):
         self.assertFails(result)
         self.assertIn("origin/upstream", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
+
+
+
+class CheckPluginsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = FakeRepo(pathlib.Path(tmp.name))
+        self.repo.write_plugins()
+        self.repo.commit("plugins")
+
+    def assertFailsNaming(self, *needles):
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for needle in needles:
+            self.assertIn(needle, result.stdout)
+
+    def test_valid_plugins_pass(self):
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_skill_name_must_match_its_folder(self):
+        self.repo.skill("security", "quick", "name: fast\ndescription: Quick audit.")
+        self.assertFailsNaming("plugins/security/skills/quick/SKILL.md", "fast")
+
+    def test_skill_needs_a_description(self):
+        self.repo.skill("security", "quick", "name: quick")
+        self.assertFailsNaming("plugins/security/skills/quick/SKILL.md", "description")
+
+    def test_a_brick_must_be_hidden_from_the_menu(self):
+        self.repo.skill("element-security", "checklist", "name: checklist\ndescription: Common checklist.")
+        self.assertFailsNaming("plugins/element-security/skills/checklist/SKILL.md", "user-invocable: false")
+
+    def test_reference_to_an_unknown_skill_fails(self):
+        self.repo.write("plugins/security/skills/quick/SKILL.md",
+                        "---\nname: quick\ndescription: Quick.\n---\n\n"
+                        'Call the Skill tool with "element-security:checklist", then "element-security:nope".\n'
+                        "See also /security:quick and https://example.invalid/security:x.\n")
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("element-security:nope", result.stdout)
+        self.assertNotIn("element-security:checklist", result.stdout)
+        self.assertNotIn("security:quick", result.stdout)
+
+    def test_relative_link_to_a_missing_file_fails(self):
+        self.repo.write("plugins/element-security/skills/checklist/SKILL.md",
+                        "---\nname: checklist\ndescription: C.\nuser-invocable: false\n---\n\n"
+                        "Read [web](web-sessions.md#csrf) and [gone](missing.md). Online: [x](https://example.invalid/a.md).\n")
+        self.repo.write("plugins/element-security/skills/checklist/web-sessions.md", "# Web\n")
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("missing.md", result.stdout)
+        self.assertNotIn("web-sessions.md", result.stdout)
+
+    def test_symlink_into_the_mirror_passes_and_links_through_it_resolve(self):
+        self.repo.link("plugins/element-security/skills/checklist/vibe-security", "../../../../upstream/vibe-security")
+        self.repo.write("plugins/element-security/skills/checklist/SKILL.md",
+                        "---\nname: checklist\ndescription: C.\nuser-invocable: false\n---\n\n"
+                        "Read [sheet](vibe-security/SKILL.md).\n")
+        self.repo.commit("link")
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_broken_symlink_fails(self):
+        self.repo.link("plugins/element-security/skills/checklist/vibe-security", "../../../../upstream/renamed")
+        self.assertFailsNaming("plugins/element-security/skills/checklist/vibe-security")
+
+    def test_absolute_symlink_fails(self):
+        self.repo.link("plugins/element-security/skills/checklist/vibe-security",
+                       str(self.repo.root / "upstream" / "vibe-security"))
+        self.assertFailsNaming("plugins/element-security/skills/checklist/vibe-security", "relatif")
+
+    def test_symlink_leaving_the_repository_fails(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = os.path.relpath(outside.name, self.repo.root / "plugins" / "security" / "skills" / "quick")
+        self.repo.link("plugins/security/skills/quick/outside", target)
+        self.assertFailsNaming("plugins/security/skills/quick/outside", "hors du dépôt")
+
+    def test_marketplace_must_list_both_plugins(self):
+        self.repo.write(".claude-plugin/marketplace.json", json.dumps({
+            "name": "security-skills", "plugins": [{"name": "security", "source": "./plugins/security"}]}))
+        self.assertFailsNaming(".claude-plugin/marketplace.json", "element-security")
+
+    def test_plugin_manifest_must_name_its_plugin_without_a_pinned_version(self):
+        self.repo.write("plugins/security/.claude-plugin/plugin.json", json.dumps({"name": "sec", "version": "1.0.0"}))
+        self.assertFailsNaming("plugins/security/.claude-plugin/plugin.json", "sec", "version")
 
 
 if __name__ == "__main__":
