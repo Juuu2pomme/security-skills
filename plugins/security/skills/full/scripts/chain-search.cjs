@@ -120,7 +120,7 @@ function walk(dir, name, depth = 0, out = []) {
   if (depth > 5) return out;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of entries) {
+  for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const p = path.join(dir, e.name);
     if (e.isDirectory() && !/^[_.]/.test(e.name) && !["src", "node_modules", "skill"].includes(e.name)) walk(p, name, depth + 1, out);
     else if (e.isFile() && e.name === name) out.push(p);

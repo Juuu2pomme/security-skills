@@ -95,3 +95,19 @@ test("with nothing to join, no prompt, and the final report says why the chain s
   cf("final-report.cjs", ["--out", a.audit, "--repo", a.repo]);
   assert.ok(json(path.join(a.audit, "final.json")).steps.nothing_to_do.some((s) => /^chain step \(1 weakness/.test(s)));
 });
+
+test("prompt: the chains that the checkers proposed do not depend on the order in which the file system lists files", () => {
+  const prompts = [[], ["--require", path.join(__dirname, "reverse-readdir.cjs")]].map((preload) => {
+    const a = checkedAudit();
+    for (let n = 1; n <= 25; n += 1) {
+      const dir = path.join(a.audit, "checks", `batch-${String(n).padStart(2, "0")}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "verify-verdicts.json"), JSON.stringify({ verdicts: [], chains: [{ id: `chain-${n}`, links: ["a", "b"], verdict: "vrai positif" }] }));
+    }
+    const r = require("node:child_process").spawnSync(process.execPath, [...preload, SCRIPT, "prompt", "--out", a.audit, "--repo", a.repo, "--skill", CLOUDFLARE], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return block(dataOf(path.join(a.audit, "chain-search", "prompts", "c001.md")), "Chains that the checkers proposed");
+  });
+  assert.match(prompts[0], /chain-1 \(/);
+  assert.equal(prompts[1], prompts[0]);
+});
