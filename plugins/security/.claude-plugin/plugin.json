@@ -1,8 +1,12 @@
 {
   "name": "security",
-  "description": "Les commandes d'audit de sécurité Node Studio. Nécessite le plugin element-security.",
-  "author": { "name": "Node Studio" },
+  "description": "Les commandes d'audit de sécurité de Node Studio. Nécessite le plugin element-security.",
+  "author": {
+    "name": "Node Studio"
+  },
   "repository": "https://github.com/Juuu2pomme/security-skills",
   "license": "MIT",
-  "dependencies": ["element-security"]
+  "dependencies": [
+    "element-security"
+  ]
 }

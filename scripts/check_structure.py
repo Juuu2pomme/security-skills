@@ -2,8 +2,10 @@
 """Contrôle de structure du dépôt.
 
 Vérifie que les fichiers sous `upstream/` sont identiques à ceux de la branche miroir,
-sauf ceux listés dans la section « Points d'accroche » de UPSTREAM.md, et que les deux
-plugins sont cohérents (voir `check_plugins`).
+sauf ceux listés dans la section « Points d'accroche » de UPSTREAM.md, que chaque lien
+symbolique suivi hors de `upstream/` est relatif et mène à un fichier du dépôt (un plugin installé
+n'emporte que les liens qui restent dans le dépôt, voir docs/adr/0001), et que les deux plugins
+sont cohérents (voir `check_plugins`).
 """
 import argparse
 import json
@@ -88,30 +90,6 @@ def check_manifests(root, errors):
             errors.append(f"{manifest}: version figée, à retirer (le commit sert de version)")
 
 
-def check_symlinks(root, errors):
-    """Liens symboliques des plugins (vers `upstream/`, voir docs/adr/0001) : relatifs, valides, dans le dépôt.
-
-    À l'installation, Claude Code et `npx skills` recopient la cible d'un lien qui reste dans le dépôt
-    et ignorent les autres.
-    """
-    real_root = os.path.realpath(root)
-    for dirpath, dirnames, filenames in os.walk(root / "plugins"):
-        for name in dirnames + filenames:
-            path = os.path.join(dirpath, name)
-            if not os.path.islink(path):
-                continue
-            rel = pathlib.Path(path).relative_to(root).as_posix()
-            target = os.readlink(path)
-            resolved = os.path.realpath(path)
-            if os.path.isabs(target):
-                errors.append(f"{rel}: lien symbolique absolu ({target}), il doit être relatif")
-            elif os.path.commonpath([real_root, resolved]) != real_root:
-                errors.append(f"{rel}: lien symbolique hors du dépôt ({target})")
-            elif not os.path.exists(resolved):
-                errors.append(f"{rel}: lien symbolique cassé ({target})")
-        dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
-
-
 def check_references(root, skills, errors):
     """Références `plugin:skill` connues et liens Markdown relatifs qui mènent à un fichier."""
     for md in plugin_files(root):
@@ -152,14 +130,30 @@ def plugin_skills(root, errors):
 
 
 def check_plugins(root):
-    """Erreurs de cohérence des plugins : manifestes, noms, références croisées, briques masquées, liens symboliques."""
+    """Erreurs de cohérence des plugins : manifestes, noms, références croisées, briques masquées."""
     errors = []
     if not (root / "plugins").is_dir():
         return errors
     check_manifests(root, errors)
     skills = plugin_skills(root, errors)
     check_references(root, skills, errors)
-    check_symlinks(root, errors)
+    return errors
+
+
+def broken_links(root):
+    """Liens symboliques suivis hors de MIRROR_DIR qui sont absolus, cassés ou sortent du dépôt."""
+    errors = []
+    for line in git(root, "ls-files", "-s").splitlines():
+        meta, path = line.split("\t", 1)
+        if not meta.startswith("120000") or path.startswith(f"{MIRROR_DIR}/"):
+            continue
+        target = (root / path).resolve()
+        if os.path.isabs(os.readlink(root / path)):
+            errors.append(f"{path}: lien absolu, il doit être relatif")
+        elif not target.is_relative_to(root.resolve()):
+            errors.append(f"{path}: lien qui sort du dépôt")
+        elif not target.exists():
+            errors.append(f"{path}: lien cassé")
     return errors
 
 
@@ -187,6 +181,7 @@ def main():
             continue
         errors.append(f"{path}: diffère de {args.upstream_ref} sans figurer dans les points d'accroche")
 
+    errors += broken_links(root)
     errors += check_plugins(root)
 
     for e in errors:

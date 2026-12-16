@@ -1,18 +1,18 @@
 {
   "name": "security-skills",
   "owner": { "name": "Node Studio" },
-  "description": "Skills d'audit de sécurité Node Studio, bâtis sur cloudflare/security-audit-skill et raroque/vibe-security-skill.",
+  "description": "Skills d'audit de sécurité de Node Studio, construits sur cloudflare/security-audit-skill et raroque/vibe-security-skill.",
   "plugins": [
     {
       "name": "security",
       "source": "./plugins/security",
-      "description": "Les commandes d'audit de sécurité : /security:quick, /security:full, /security:verify.",
+      "description": "Les commandes d'audit de sécurité : quick, full et verify.",
       "category": "security"
     },
     {
       "name": "element-security",
       "source": "./plugins/element-security",
-      "description": "Les briques internes appelées par les commandes security : la checklist commune et la méthode de vérification.",
+      "description": "Les briques internes appelées par les commandes security.",
       "category": "security"
     }
   ]
