@@ -158,13 +158,13 @@ function writePrompt(opts) {
   let commit = null;
   try { commit = git(opts.repo, ["rev-parse", "HEAD"]).trim(); } catch { /* a repository without a commit */ }
   const name = (f) => `\`${gate.cleanText(f, 300)}\``;
-  const list = (hits) => (hits.length ? hits.slice(0, LIMITS.startingPoints).map((h) => `- ${name(h.file)} (${h.count})`) : ["- none"]);
+  const startingPoints = (hits) => (hits.length ? hits.slice(0, LIMITS.startingPoints).map((h) => `- ${name(h.file)} (${h.count})`) : ["- none"]);
   const out = [classes.withParts(INSTRUCTIONS, { MARKER, BUDGET: 80 }, opts.skill), "", MARKER, "", "## Repository", ""];
   out.push(`- Checkout: ${name(opts.repo)}. Commit: ${commit ? `\`${commit}\`` : "none"}.`);
   out.push(`- Scope: ${opts.scope.length ? opts.scope.map(name).join(", ") : "the whole repository"}${opts.exclude.length ? `, without ${opts.exclude.map(name).join(", ")}` : ""}. ${files.length} tracked files.`);
   out.push("", "## Starting points", "", "These lists come from words of the files, not from a reading: they miss files, and they hold files that do not matter. The number is the count of words.", "");
-  out.push("Files whose words name a language model, an agent, or a tool:", "", ...list(wordHits(opts.repo, files, MODEL_WORDS)), "");
-  out.push("Files whose words name a credential, a key, or a role:", "", ...list(wordHits(opts.repo, files, IDENTITY_WORDS)), "");
+  out.push("Files whose words name a language model, an agent, or a tool:", "", ...startingPoints(wordHits(opts.repo, files, MODEL_WORDS)), "");
+  out.push("Files whose words name a credential, a key, or a role:", "", ...startingPoints(wordHits(opts.repo, files, IDENTITY_WORDS)), "");
   out.push(gate.endMarker(MARKER), "");
   fs.mkdirSync(path.join(opts.out, "prompt"), { recursive: true });
   const file = path.join(opts.out, "prompt", "map.md");

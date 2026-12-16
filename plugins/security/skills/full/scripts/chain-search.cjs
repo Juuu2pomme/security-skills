@@ -147,7 +147,6 @@ function writePrompt(opts) {
 
   fs.mkdirSync(opts.dir, { recursive: true });
   for (const name of fs.readdirSync(opts.dir)) if (/^c\d{3,}\.md$/.test(name)) fs.rmSync(path.join(opts.dir, name), { force: true });
-  const known = passes;
   let reason = null;
   const packets = [];
   if (weaknesses < 2 && !checkerChains.length && !mapChains.length) {
@@ -183,7 +182,7 @@ function writePrompt(opts) {
   }
   // The prompt index of Cloudflare's cross-unit pass, kind `chains`: its merge reads the reply and its final report counts it.
   const items = { version: 1, kind: "chains", search: "chain-search.cjs", chains: { weaknesses, checker_chains: checkerChains.length, map_chains: mapChains.length, reason },
-    known, report: unitFile, context: [], packets };
+    known: passes, report: unitFile, context: [], packets };
   fs.writeFileSync(path.join(opts.dir, "items.json"), `${JSON.stringify(items, null, 2)}\n`);
   if (packets.length) {
     process.stdout.write(`chain-search: 1 chain prompt with ${weaknesses} weaknesses, ${checkerChains.length} chains of the checkers, ${mapChains.length} chains of the map (${opts.dir})\n`);
