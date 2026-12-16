@@ -276,18 +276,10 @@ function companionSection(files, dir = __dirname, target = "unit") {
   const kept = new Set(pool.map((x) => x.b));
   for (const p of picks) p.more = p.more.filter((b) => kept.has(b));
   checks = checks.filter((b) => kept.has(b));
-  const draw = () => (picks.length || checks.length ? renderCompanions(picks, checks, target) : "");
-  let text = draw();
-  while (picks.length && Buffer.byteLength(text) > COMPANION_LIMITS.bytes) {
-    let low = null;
-    for (const p of picks) for (const sec of p.sections) if (!low || sec.weight < low.sec.weight) low = { p, sec };
-    low.p.sections = low.p.sections.filter((sec) => sec !== low.sec);
-    picks = picks.filter((p) => p.sections.length);
-    text = draw();
-  }
-  const chosen = picks.map((p) => ({ file: p.file, score: p.score, words: p.words, sections: p.sections.map((sec) => sec.name), more: p.more.map((b) => b.name) }));
-  if (checks.length) chosen.push({ file: MORE_FILE, more: checks.map((b) => b.name) });
-  return { text, chosen };
+  // security-skills hook (UPSTREAM.md): over the cap, the parts with the lowest scores leave first, never the core and
+  // the best section of the first file, and each file cut or left out is named (`left`).
+  return require("./security-skills/rubrics.cjs").fitCompanions({ picks, checks, all: companionScores(files, dir), limits: COMPANION_LIMITS, moreFile: MORE_FILE,
+    draw: (p, c) => (p.length || c.length ? renderCompanions(p, c, target) : "") });
 }
 
 /** The section that a reviewer packet carries after its instructions. */
@@ -385,6 +377,7 @@ function skillVersion(dir = __dirname) {
   // The framework defaults: a change of the file or its limits changes the framework section of a packet.
   const frameworks = require("./framework-defaults.cjs");
   h.update(fs.readFileSync(path.join(dir, frameworks.FILE))).update(JSON.stringify(frameworks.FRAMEWORK_LIMITS));
+  require("./security-skills/rubrics.cjs").hashRubrics(h, dir); // security-skills hook (UPSTREAM.md)
   return h.digest("hex").slice(0, 12);
 }
 

@@ -31,7 +31,7 @@ const list = (line) => line.split(",").map((t) => t.trim()).filter(Boolean);
 function frameworkParts(dir = __dirname) {
   if (cache.has(dir)) return cache.get(dir);
   const text = fs.readFileSync(path.join(dir, FILE), "utf8");
-  const [head, ...rest] = text.split(/\n(?=## )/);
+  const [head, ...rest] = require("./security-skills/rubrics.cjs").withFrameworks(text.split(/\n(?=## )/), dir); // security-skills hook (UPSTREAM.md)
   const intro = head.replace(/^# .*\n/, "").trim();
   // A section keeps only its name, `Files:`, `Imports:`, `Kind:`, and `- ` lines; other lines (the source comments) stay in the file.
   const sections = rest.map((block) => {
@@ -75,19 +75,9 @@ function frameworkSection(files, dir = __dirname, target = "unit") {
   const { intro, sections } = frameworkParts(dir);
   const found = sections.map((s, order) => ({ name: s.name, order, supplement: s.supplement, defaults: s.defaults, files: configFiles(s, files).map((f) => f.path) }))
     .filter((p) => p.files.length).sort((a, b) => b.files.length - a.files.length || a.order - b.order);
-  let picks = found.filter((p) => !p.supplement).slice(0, FRAMEWORK_LIMITS.frameworks);
-  let extras = found.filter((p) => p.supplement).slice(0, FRAMEWORK_LIMITS.supplements);
-  const shrink = (list) => (list[list.length - 1].defaults.length > 1 && list.length === 1
-    ? [{ ...list[0], defaults: list[0].defaults.slice(0, -1) }] : list.slice(0, -1));
-  const build = () => (picks.length || extras.length ? render(intro, [...picks, ...extras], target) : "");
-  let text = build();
-  while ((picks.length || extras.length) && Buffer.byteLength(text) > FRAMEWORK_LIMITS.bytes) {
-    if (extras.length) extras = shrink(extras);
-    else picks = shrink(picks);
-    text = build();
-  }
-  const chosen = [...picks, ...extras].map((p) => ({ framework: p.name, files: p.files, defaults: p.defaults.length, ...(p.supplement ? { supplement: true } : {}) }));
-  return { text, chosen };
+  // security-skills hook (UPSTREAM.md): the same choice and cuts, a section of ours takes the place of the one it
+  // replaces, and each section cut or left out is named (`left`).
+  return require("./security-skills/rubrics.cjs").fitFrameworks({ found, limits: FRAMEWORK_LIMITS, build: (list) => render(intro, list, target) });
 }
 
 module.exports = { FILE, FRAMEWORK_LIMITS, frameworkParts, frameworkSection };
