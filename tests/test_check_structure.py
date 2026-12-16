@@ -77,7 +77,9 @@ class FakeRepo:
         }))
         for p in PLUGINS:
             self.write(f"plugins/{p}/.claude-plugin/plugin.json", json.dumps({"name": p}))
-        self.skill("security", "quick", "name: quick\ndescription: Quick audit.")
+        self.write("plugins/security/skills/quick/SKILL.md",
+                   "---\nname: quick\ndescription: Quick audit.\n---\n\n"
+                   'Call the Skill tool with "element-security:checklist".\n')
         self.skill("element-security", "checklist",
                    "name: checklist\ndescription: Common checklist.\nuser-invocable: false")
 
@@ -243,6 +245,37 @@ class CheckPluginsTest(unittest.TestCase):
                        str(self.repo.root / "upstream" / "vibe-security"))
         self.repo.commit("link")
         self.assertFailsNaming("plugins/element-security/skills/checklist/vibe-security", "relatif")
+
+    def test_a_skill_name_used_in_both_plugins_fails(self):
+        # npx skills installs every skill under its bare name: the first one wins.
+        self.repo.skill("security", "verify", "name: verify\ndescription: Verify a finding.")
+        self.repo.skill("element-security", "verify",
+                        "name: verify\ndescription: Method.\nuser-invocable: false")
+        self.repo.write("plugins/security/skills/quick/SKILL.md",
+                        "---\nname: quick\ndescription: Quick.\n---\n\n"
+                        'Call "element-security:checklist" and "element-security:verify".\n')
+        self.assertFailsNaming("verify", "security:verify", "element-security:verify")
+
+    def test_a_brick_no_command_calls_fails(self):
+        self.repo.skill("element-security", "verify-finding",
+                        "name: verify-finding\ndescription: Method.\nuser-invocable: false")
+        self.assertFailsNaming("element-security:verify-finding", "aucune commande")
+
+    def test_a_brick_called_by_another_brick_only_is_still_an_orphan(self):
+        self.repo.skill("element-security", "verify-finding",
+                        "name: verify-finding\ndescription: Method.\nuser-invocable: false")
+        self.repo.write("plugins/element-security/skills/checklist/SKILL.md",
+                        "---\nname: checklist\ndescription: C.\nuser-invocable: false\n---\n\n"
+                        'Then call "element-security:verify-finding".\n')
+        self.assertFailsNaming("element-security:verify-finding", "aucune commande")
+
+    def test_a_brick_called_from_a_command_file_passes(self):
+        self.repo.skill("element-security", "verify-finding",
+                        "name: verify-finding\ndescription: Method.\nuser-invocable: false")
+        self.repo.write("plugins/security/skills/quick/steps.md",
+                        'Call the Skill tool with "element-security:verify-finding".\n')
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_marketplace_must_list_both_plugins(self):
         self.repo.write(".claude-plugin/marketplace.json", json.dumps({

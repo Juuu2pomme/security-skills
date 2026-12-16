@@ -11,6 +11,14 @@ Ce dépôt est un fork de deux sources. La branche `upstream` en garde des copie
 
 Chaque dossier contient l'arbre du commit de base tel quel : `git rev-parse upstream:upstream/cloudflare` donne le même arbre que le commit de base de Cloudflare dans son propre dépôt.
 
+## Méthodes reprises sans suivi
+
+Ces sources ont inspiré une méthode, réécrite dans nos mots. Aucun texte n'en est copié et elles ne sont pas suivies par la branche `upstream`.
+
+| Méthode | Source | Licence | Commit lu | Où |
+|---|---|---|---|---|
+| Vérification d'une faille (`fp-check`) : reformulation, suivi de la donnée, avocat du diable, deux voies, chaînes en lot | [trailofbits/skills](https://github.com/trailofbits/skills), plugin `fp-check` | CC BY-SA 4.0 | `c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5` (10/12/2026) | `plugins/element-security/skills/verify-finding/` |
+
 ## Règle
 
 On modifie le moins possible les fichiers amont. Nos ajouts vivent dans nos propres fichiers, hors de `upstream/`. Un fichier amont ne change que pour poser un point d'accroche, et chaque fichier modifié figure dans la liste ci-dessous.
