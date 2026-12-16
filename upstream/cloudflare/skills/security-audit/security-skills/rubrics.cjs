@@ -54,7 +54,11 @@ function checklistParts(dir) {
   return parts;
 }
 
-/** A counter of the words of the code of a unit: each word of `words` that starts a word of the code, at most perWord. */
+/**
+ * A counter of the words of the code of a unit: each word of `words` that starts a word of the code, at most perWord.
+ * The same count as the local `count` of companionSection (attack-classes.cjs), which stays in Cloudflare's code: sharing
+ * it would change their file beyond a hook.
+ */
 function wordCounter(files) {
   const words = require("../attack-classes.cjs").codeWords(files);
   const known = [...words.keys()];
@@ -63,6 +67,16 @@ function wordCounter(files) {
     if (!counts.has(w)) counts.set(w, Math.min(known.reduce((n, k) => n + (k.startsWith(w) ? words.get(k) : 0), 0), CHECKLIST_LIMITS.perWord));
     return counts.get(w);
   };
+}
+
+/**
+ * Renders with `draw`, then, while the text is over `bytes`, cuts with the first of `cuts` that still finds something
+ * to cut (it returns false when it finds nothing) and renders again. Returns the last text.
+ */
+function fit(draw, bytes, ...cuts) {
+  let text = draw();
+  for (const cut of cuts) while (Buffer.byteLength(text) > bytes && cut()) text = draw();
+  return text;
 }
 
 function renderChecklist(why, core, sections) {
@@ -89,11 +103,11 @@ function checklistSection(files, dir) {
     .filter((s) => s.score > 0).sort((a, b) => b.score - a.score || a.order - b.order).slice(0, CHECKLIST_LIMITS.sections);
   const why = `score ${score}: ${hits.slice(0, 3).map(([w, c]) => `${w} ${c}`).join(", ")}`;
   const cut = [];
-  let text = renderChecklist(why, parts.core, sections);
-  while (sections.length > 1 && Buffer.byteLength(text) > CHECKLIST_LIMITS.bytes) {
+  const text = fit(() => renderChecklist(why, parts.core, sections), CHECKLIST_LIMITS.bytes, () => {
+    if (sections.length < 2) return false;
     cut.unshift(sections.pop().name);
-    text = renderChecklist(why, parts.core, sections);
-  }
+    return true;
+  });
   const left = cut.length ? [{ rubric: CHECKLIST_FILE, kind: "checklist", status: "truncated", reason: "size", parts: cut }] : [];
   return { text, chosen: { file: CHECKLIST_FILE, score, words: hits.slice(0, 3).map(([w, c]) => `${w} ${c}`), sections: sections.map((s) => s.name) }, left };
 }
@@ -122,27 +136,30 @@ function fitCompanions({ picks, checks, all, limits, moreFile, draw }) {
   const removed = [];
   const take = (owner, key, item, file) => { owner[key] = owner[key].filter((x) => x !== item); removed.push({ owner, key, item, file }); };
   const give = ({ owner, key, item }) => { owner[key] = [...owner[key], item].sort((a, b) => place.get(a) - place.get(b)); };
-  let text = draw(picks, state.checks);
-  const redraw = () => { text = draw(picks, state.checks); };
-  const over = () => Buffer.byteLength(text) > limits.bytes;
-  while (over()) {
+  const render = () => draw(picks, state.checks);
+  const dropped = [];
+  // The sections other than the best one of each file, the lowest weight first.
+  const cutSection = () => {
     let low = null;
     for (const p of picks) for (const sec of p.sections.slice(1)) if (!low || sec.weight < low.sec.weight) low = { p, sec };
-    if (!low) break;
-    take(low.p, "sections", low.sec, low.p.file);
-    redraw();
-  }
-  while (over()) {
+    if (low) take(low.p, "sections", low.sec, low.p.file);
+    return Boolean(low);
+  };
+  // Then the More blocks, the lowest score first.
+  const cutMore = () => {
     const pool = [...state.checks.map((b) => [state, "checks", b, moreFile]), ...picks.flatMap((p) => p.more.map((b) => [p, "more", b, p.file]))];
-    if (!pool.length) break;
-    take(...pool.reduce((a, x) => (x[2].score <= a[2].score ? x : a)));
-    redraw();
-  }
-  const dropped = [];
-  while (over() && picks.length > 1) {
+    if (pool.length) take(...pool.reduce((a, x) => (x[2].score <= a[2].score ? x : a)));
+    return pool.length > 0;
+  };
+  // Then the whole files from the last, never the first.
+  const dropFile = () => {
+    if (picks.length < 2) return false;
     dropped.unshift(picks.pop().file);
-    redraw();
-  }
+    return true;
+  };
+  let text = fit(render, limits.bytes, cutSection, cutMore, dropFile);
+  const redraw = () => { text = render(); };
+  const over = () => Buffer.byteLength(text) > limits.bytes;
   if (dropped.length) {
     for (const r of [...removed].reverse()) {
       if (dropped.includes(r.file)) continue;
@@ -183,17 +200,26 @@ function leftOutText(l) {
 }
 
 /**
- * The hook of the planner (unit-review/plan-units.cjs), after the companion and framework sections of a unit: adds
- * the common checklist to the companion text and to record.companions, and names in the packet and in
- * record.rubrics_left_out each rubric that a cap cut or left out. `companions` and `defaults` are the results of
- * companionSection and frameworkSection; this changes `companions.text` and `record`.
+ * What our rubrics add to one unit, after its companion and framework sections (`companions` and `defaults`, the
+ * results of companionSection and frameworkSection): `chosen`, the common checklist for record.companions (null when
+ * the unit does not use its words); `left`, each rubric that a cap cut or left out; `text`, the companion text with
+ * the checklist and the section that names what was left out.
+ */
+function unitRubrics(files, dir, companions, defaults) {
+  const checklist = checklistSection(files, dir);
+  const left = [...(companions.left || []), ...checklist.left, ...(defaults.left || [])];
+  return { chosen: checklist.chosen, left, text: [companions.text, checklist.text, leftOutSection(left)].filter(Boolean).join("\n\n") };
+}
+
+/**
+ * The hook of the planner (unit-review/plan-units.cjs): puts unitRubrics into the unit. The hook's call keeps no return
+ * value, so this sets what the planner writes next: `record.companions`, `record.rubrics_left_out` and `companions.text`.
  */
 function addToUnit(files, dir, record, companions, defaults) {
-  const checklist = checklistSection(files, dir);
-  if (checklist.chosen) record.companions = [...record.companions, checklist.chosen];
-  const left = [...(companions.left || []), ...checklist.left, ...(defaults.left || [])];
-  if (left.length) record.rubrics_left_out = left;
-  companions.text = [companions.text, checklist.text, leftOutSection(left)].filter(Boolean).join("\n\n");
+  const added = unitRubrics(files, dir, companions, defaults);
+  if (added.chosen) record.companions = [...record.companions, added.chosen];
+  if (added.left.length) record.rubrics_left_out = added.left;
+  companions.text = added.text;
 }
 
 /** The hook of lenses (unit-review/final-report.cjs): the rubrics left out of each unit packet of plan.json, if any. */
@@ -258,12 +284,12 @@ function fitFrameworks({ found, dir, limits, build }) {
   const shrink = (list) => (list[list.length - 1].defaults.length > 1 && list.length === 1
     ? [{ ...list[0], defaults: list[0].defaults.slice(0, -1) }] : list.slice(0, -1));
   const draw = () => (picks.length || extras.length ? build([...picks, ...extras]) : "");
-  let text = draw();
-  while ((picks.length || extras.length) && Buffer.byteLength(text) > limits.bytes) {
+  const text = fit(draw, limits.bytes, () => {
     if (extras.length) extras = shrink(extras);
-    else picks = shrink(picks);
-    text = draw();
-  }
+    else if (picks.length) picks = shrink(picks);
+    else return false;
+    return true;
+  });
   const kept = [...picks, ...extras];
   const chosen = kept.map((p) => ({ framework: p.name, files: p.files, defaults: p.defaults.length, ...(p.supplement ? { supplement: true } : {}) }));
   const left = found.flatMap((f) => {
