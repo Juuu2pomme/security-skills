@@ -24,7 +24,7 @@ Ces sources ont inspiré une méthode, réécrite dans nos mots. Aucun texte n'e
 
 On modifie le moins possible les fichiers amont. Nos ajouts vivent dans nos propres fichiers, hors de `upstream/`. Un fichier amont ne change que pour poser un point d'accroche, et chaque fichier modifié figure dans la liste ci-dessous.
 
-`scripts/check_structure.py`, lancé par la CI, échoue si un fichier sous `upstream/` diffère de la branche `upstream` (modifié, ajouté ou supprimé) sans figurer dans cette liste.
+`scripts/check_structure.py`, lancé par la CI, échoue si un fichier sous `upstream/` diffère de la branche `upstream` (modifié, ajouté ou supprimé) sans figurer dans cette liste. Il échoue aussi dans l'autre sens : un fichier amont listé qui ne diffère plus de la branche `upstream` ou qui ne porte plus le marqueur `security-skills hook (UPSTREAM.md)`, ou un fichier ajouté par nous et listé qui n'existe plus.
 
 ## Mise à jour automatique
 

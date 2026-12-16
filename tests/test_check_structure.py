@@ -10,6 +10,7 @@ import textwrap
 import unittest
 
 PLUGINS = ("security", "element-security")
+MARKER = "security-skills hook (UPSTREAM.md)"
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "check_structure.py"
 
 GIT_ENV = {
@@ -116,12 +117,40 @@ class CheckStructureTest(unittest.TestCase):
         self.assertFails(result)
         self.assertIn("upstream/cloudflare/skills/plan-units.cjs", result.stdout)
 
+    def list_hooks(self, *paths):
+        self.repo.write("UPSTREAM.md", UPSTREAM_MD.format(hooks="\n".join(f"- `{p}` : raison." for p in paths)))
+
     def test_change_listed_as_a_hook_passes(self):
-        self.repo.write("upstream/cloudflare/skills/plan-units.cjs", "module.exports = 2;\n")
+        self.repo.write("upstream/cloudflare/skills/plan-units.cjs", f"module.exports = 2; // {MARKER}\n")
         self.repo.write("UPSTREAM.md", UPSTREAM_MD.format(
             hooks="- `upstream/cloudflare/skills/plan-units.cjs` : le plafond ne retire plus rien en silence."))
         self.repo.commit("hook")
         self.assertPasses(self.repo.check())
+
+    def test_a_listed_hook_that_no_longer_differs_from_the_mirror_fails(self):
+        self.list_hooks("upstream/cloudflare/skills/plan-units.cjs")
+        self.repo.commit("stale hook")
+        result = self.repo.check()
+        self.assertFails(result)
+        self.assertIn("upstream/cloudflare/skills/plan-units.cjs", result.stdout)
+
+    def test_a_listed_hook_without_its_marker_fails(self):
+        self.repo.write("upstream/cloudflare/skills/plan-units.cjs", "module.exports = 2;\n")
+        self.list_hooks("upstream/cloudflare/skills/plan-units.cjs")
+        self.repo.commit("hook without marker")
+        result = self.repo.check()
+        self.assertFails(result)
+        self.assertIn("upstream/cloudflare/skills/plan-units.cjs", result.stdout)
+        self.assertIn(MARKER, result.stdout)
+
+    def test_a_listed_file_of_ours_must_exist_and_needs_no_marker(self):
+        self.repo.write("upstream/cloudflare/skills/ours/rubrics.cjs", "module.exports = {};\n")
+        self.list_hooks("upstream/cloudflare/skills/ours/rubrics.cjs", "upstream/cloudflare/skills/ours/GONE.md")
+        self.repo.commit("added files")
+        result = self.repo.check()
+        self.assertFails(result)
+        self.assertIn("upstream/cloudflare/skills/ours/GONE.md", result.stdout)
+        self.assertNotIn("upstream/cloudflare/skills/ours/rubrics.cjs:", result.stdout)
 
     def test_files_added_or_deleted_under_a_mirror_folder_fail(self):
         self.repo.write("upstream/vibe-security/ours.md", "# ours\n")

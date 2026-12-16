@@ -39,6 +39,32 @@ def listed_hooks(root):
     return hooks
 
 
+HOOK_MARKER = "security-skills hook (UPSTREAM.md)"
+
+
+def mirror_files(root, ref):
+    """Files under MIRROR_DIR in the mirror branch `ref`."""
+    return set(git(root, "ls-tree", "-r", "--name-only", ref, "--", MIRROR_DIR).splitlines())
+
+
+def stale_hooks(root, ref, hooks, changed):
+    """Listed hooks that are no longer hooks: an upstream file equal to the mirror or without HOOK_MARKER,
+    a file of ours that is gone."""
+    errors = []
+    in_mirror = mirror_files(root, ref)
+    for path in sorted(hooks):
+        if path not in in_mirror:
+            if not (root / path).is_file():
+                errors.append(f"{path}: listé dans les points d'accroche, absent du dépôt")
+        elif path not in changed:
+            errors.append(f"{path}: listé dans les points d'accroche, identique à {ref}")
+        elif not (root / path).is_file():
+            errors.append(f"{path}: listé dans les points d'accroche, supprimé du dépôt")
+        elif HOOK_MARKER not in (root / path).read_text(encoding="utf-8", errors="replace"):
+            errors.append(f"{path}: listé dans les points d'accroche, sans le marqueur « {HOOK_MARKER} »")
+    return errors
+
+
 def changed_upstream_files(root, ref):
     """Fichiers sous MIRROR_DIR qui diffèrent de `ref` (modifiés, ajoutés, supprimés, non suivis)."""
     changed = git(root, "diff", "--name-only", "--no-renames", ref, "--", MIRROR_DIR).splitlines()
@@ -291,6 +317,7 @@ def main():
         if path in hooks:
             continue
         errors.append(f"{path}: diffère de {args.upstream_ref} sans figurer dans les points d'accroche")
+    errors += stale_hooks(root, args.upstream_ref, hooks, set(changed))
 
     errors += broken_links(root)
     errors += check_plugins(root)
