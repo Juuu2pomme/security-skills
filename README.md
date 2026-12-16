@@ -71,7 +71,7 @@ Les fichiers de Cloudflare et de vibe-security gardent leur licence d'origine, d
 
 ## Mises à jour
 
-Cloudflare et vibe-security évoluent vite. La branche `upstream` garde une copie brute de leurs deux dépôts. Chaque lundi, une GitHub Action récupère leurs nouvelles versions, tente la fusion dans `main` et fait tourner la CI. La fusion se fait seule quand tout est vert, sans conflit, et qu'aucun script amont n'ajoute d'appel réseau, d'écriture hors du dossier de sortie ou de commande système. Sinon, une pull request reste ouverte pour une relecture humaine. Chaque fusion automatique porte une étiquette `upstream-<date>`, pour revenir en arrière en une commande.
+Cloudflare et vibe-security évoluent vite. La branche `upstream` garde une copie brute de leurs deux dépôts. Chaque lundi, une GitHub Action récupère leurs nouvelles versions, tente la fusion dans `main` et fait tourner la CI. La fusion se fait seule quand tout est vert, sans conflit, et qu'aucun script amont n'ajoute d'appel réseau, de commande système ou d'écriture visiblement hors de son dossier de travail (dossier personnel, chemin système). Sinon, une pull request reste ouverte pour une relecture humaine. Chaque fusion automatique porte une étiquette `upstream-<date>`, pour revenir en arrière en une commande.
 
 Pour recevoir ces mises à jour : `claude plugin marketplace update security-skills` dans Claude Code, `npx skills update` ailleurs.
 

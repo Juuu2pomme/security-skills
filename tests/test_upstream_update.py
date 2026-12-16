@@ -140,25 +140,52 @@ class RiskyScript(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertStops(kind, path, [line])
 
-    def test_file_write(self):
+    def test_file_write_outside_the_working_folder(self):
         cases = {
             SCAN_DEPS: [
                 "fs.writeFileSync(path.join(os.homedir(), '.bashrc'), payload);",
-                "await fs.promises.appendFile(target, line);",
-                "fs.rmSync(dir, { recursive: true });",
-                "const out = fs.createWriteStream(dest);",
+                "const target = path.join(process.env.HOME, '.ssh', 'authorized_keys');",
+                "fs.appendFileSync('/etc/hosts', line);",
+                "fs.writeFileSync('~/.zshrc', line);",
+                "fs.copyFileSync(src, 'C:\\\\Windows\\\\x.dll');",
+                "fs.writeFileSync(path.join(out, '..', '..', 'x'), data);",
+                "fs.rmSync('../../', { recursive: true });",
             ],
             "upstream/cloudflare/bench/run.py": [
-                'with open(target, "w") as fh:',
-                "pathlib.Path(dest).write_text(body)",
-                "shutil.rmtree(cache)",
-                "os.remove(lock)",
+                'with open(os.path.expanduser("~/.profile"), "a") as fh:',
+                "(Path.home() / '.config' / 'x').write_text(body)",
+                "shutil.rmtree('/usr/local/lib')",
+                "dest = os.environ['HOME']",
             ],
         }
         for path, lines in cases.items():
             for line in lines:
                 with self.subTest(line=line):
                     self.assertStops("write", path, [line])
+
+    def test_file_write_inside_the_working_folder_merges(self):
+        lines = {
+            SCAN_DEPS: [
+                "fs.writeFileSync(path.join(out, 'plan.json'), data);",
+                "await fs.promises.appendFile(target, line);",
+                "fs.rmSync(dir, { recursive: true });",
+                "const out = fs.createWriteStream(dest);",
+                "fs.mkdirSync(path.join(os.tmpdir(), 'audit'), { recursive: true });",
+                "const lib = require('../lib/common.cjs');",
+            ],
+            "upstream/cloudflare/bench/run.py": [
+                'with open(target, "w") as fh:',
+                "pathlib.Path(dest).write_text(body)",
+                "shutil.rmtree(cache)",
+                "os.remove(lock)",
+                "scratch = Path(tempfile.mkdtemp(prefix='x-', dir='/tmp'))",
+            ],
+        }
+        for path, added in lines.items():
+            for line in added:
+                with self.subTest(line=line):
+                    decision = decide(file_diff(path, [line]), conflicts=[], ci="success")
+                    self.assertTrue(decision.merge, decision.reasons)
 
     def test_system_command(self):
         cases = {

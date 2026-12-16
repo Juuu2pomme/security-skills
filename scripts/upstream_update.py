@@ -34,19 +34,24 @@ Script heuristics, deliberately conservative: when in doubt, stop and let a huma
 - `network`: `fetch(`, `XMLHttpRequest`, `WebSocket`, the modules `http`, `https`, `net`, `tls`,
   `dgram`, `dns`, `axios`, `urllib`, `requests`, `socket`, `httpx`, `curl`, `wget`, `nc`, `ssh`, and
   any literal URL (`http://`, `https://`, `ws://`, `ftp://`).
-- `write`: any write, creation, deletion, copy or permission change of a file (`writeFile`,
-  `appendFile`, `createWriteStream`, `mkdir`, `rm`, `rename`, `chmod`, `open(..., "w")`,
-  `Path.write_text`, `shutil.*`, `os.remove`...). A diff cannot prove that a write stays inside the
-  output folder: any added write counts as a write outside it.
+- `write`: a write that visibly targets something outside the working folder. Cloudflare's scripts
+  write their own outputs all the time, so an ordinary write (`writeFile`, `mkdir`, `rm`,
+  `open(..., "w")`, `shutil.*`...) to a path held in a variable merges. What stops:
+  - any added line naming the home folder (`os.homedir`, `process.env.HOME`, `USERPROFILE`,
+    `APPDATA`, `expanduser`, `Path.home`, `os.environ['HOME']`, `$HOME`, a `~/` literal), even
+    without a write call, since it can redirect an existing write;
+  - any added line with a literal system path (`/etc`, `/usr`, `/bin`, `/var`, `/home`, `/Users`,
+    `/root`, `/Library`, `/System`, `/private`, `/opt`, `/proc`, `/sys`...; `/tmp` and `/dev/null`
+    are allowed) or a Windows drive (`C:\\`);
+  - a write call on a line that also climbs out with `..`.
 - `command`: `child_process`, `exec`, `spawn`, `fork`, `eval`, `Function`, dynamic `require` or
   `import`, `vm`, `subprocess`, `os.system`, `os.popen`, `__import__`, `importlib`, `pickle`,
   `ctypes`. `exec(` counts even as `RegExp.exec`: accepted false positive. In a shell file, a
   `Dockerfile`, a `Makefile` or an executable without a code extension, every added line that is
   neither empty nor a comment is a command, and making a file executable is one.
 
-Consequence: Cloudflare's scripts write files, call the network and run git; almost any change to one
-of them opens a PR instead of merging. Only updates of instructions, data and scripts without such
-calls merge on their own.
+Consequence: a change to a Cloudflare script that adds a network call or a system command opens a PR
+instead of merging; ordinary writes to their own output folders merge.
 
 Command line (used by `.github/workflows/upstream-update.yml`):
   upstream_update.py decide --diff FILE --conflicts FILE --ci RESULT --report FILE
@@ -86,7 +91,7 @@ NETWORK = [
     r"\b(https?|wss?|ftp)://",
 ]
 
-WRITE = [
+WRITE_CALL = [
     r"\b(writeFile|appendFile|createWriteStream|mkdir|mkdtemp|rm|rmdir|unlink|rename|copyFile|cp|"
     r"symlink|link|truncate|ftruncate|chmod|chown|lchown|utimes|writev?|openSync)(Sync)?\s*\(",
     r"""\bopen\s*\([^)]*,\s*(mode\s*=\s*)?[rbt]?['"][^'"]*[wax+][^'"]*['"]""",
@@ -96,6 +101,23 @@ WRITE = [
     r"truncate|write|open|mkfifo|mknod)\b",
     r"\bshutil\.(copy\w*|move|rmtree|make_archive|unpack_archive|chown)\b",
 ]
+
+# Names of the home folder, and literal paths outside the working folder: they stop on any added
+# line, write call or not, because they can redirect a write that already exists.
+OUTSIDE_PATH = [
+    r"\b(homedir|expanduser)\s*\(",
+    r"\bPath\.home\s*\(",
+    r"\bprocess\.env\.(HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\b",
+    r"""\b(environ|getenv|env)\s*[\[(.]\s*['"]?(HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\b""",
+    r"[$%]\{?(HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\b",
+    r"""['"`]~(/|\\|['"`])""",
+    r"""['"`]/(etc|usr|bin|sbin|lib|lib64|var|opt|root|home|Users|Library|System|Applications|private|"""
+    r"""proc|sys|boot|srv|mnt|Volumes)\b""",
+    r"""['"`][A-Za-z]:\\""",
+]
+
+# A write call that climbs out of its folder with `..`.
+CLIMB_OUT = r"""['"`]\.\.([/\\]|['"`])"""
 
 COMMAND = [
     r"\bchild_process\b",
@@ -112,7 +134,7 @@ COMMAND = [
     r"\b__import__\b",
 ]
 
-RISK_FAMILIES = (("network", NETWORK), ("write", WRITE), ("command", COMMAND))
+RISK_FAMILIES = (("network", NETWORK), ("command", COMMAND))
 
 SLASH_COMMENT_EXTENSIONS = {
     ".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx",
@@ -229,6 +251,16 @@ def _first_match(patterns, lines):
     return None
 
 
+def _first_outside_write(lines):
+    """The first added line that names a place outside the working folder, or climbs out of it."""
+    for line in lines:
+        if any(re.search(p, line) for p in OUTSIDE_PATH):
+            return line.strip()[:160]
+        if re.search(CLIMB_OUT, line) and any(re.search(p, line) for p in WRITE_CALL):
+            return line.strip()[:160]
+    return None
+
+
 def decide(diff, conflicts, ci):
     reasons = [Reason("conflict", path) for path in conflicts]
     changes = parse_diff(diff)
@@ -252,6 +284,9 @@ def decide(diff, conflicts, ci):
             line = _first_match(patterns, code)
             if line is not None:
                 reasons.append(Reason(kind, change.path, line))
+        line = _first_outside_write(code)
+        if line is not None:
+            reasons.append(Reason("write", change.path, line))
         if file_kind == "shell" and not any(r.kind == "command" and r.path == change.path for r in reasons):
             line = _first_command_line(change.added)
             if line is not None or change.executable:
@@ -270,7 +305,7 @@ REASON_TEXT = {
     "symlink": "lien symbolique ajouté ou modifié : `{path}` vers `{detail}`",
     "unreadable": "différence illisible : {detail}",
     "network": "appel réseau ajouté dans `{path}` : `{detail}`",
-    "write": "écriture de fichier ajoutée dans `{path}` : `{detail}`",
+    "write": "écriture hors du dossier de travail ajoutée dans `{path}` : `{detail}`",
     "command": "commande système ajoutée dans `{path}` : `{detail}`",
 }
 
