@@ -4,7 +4,8 @@
 /**
  * The verification part of the report of /security:full, in French: for each finding of Cloudflare's final report
  * (findings, primitives, refuted and not security), its verdict of verification and its deployment fact, then the
- * production facts to check, one for each open question, with the read-only check that a checker proposed. It reads
+ * production facts to check, one for each open question, with the read-only check that a checker proposed. A finding
+ * that no checker gave a production fact (a low one) gets an open question built from the finding. It reads
  * final.json (unit-review/final-report.cjs) and the verify-verdicts.json files of second-check.cjs below the audit
  * directory. It runs no command: a proposed check runs only when the user agrees, and only read-only.
  *
@@ -26,7 +27,7 @@ const KIND = { exploitable: "exploitable", primitive: "primitive", blocked: "blo
 const STEP = { "unit review": "revue des blocs", "cross-unit pass": "passe transverse", "cross-unit pass, round 2": "passe transverse, second tour", "lifecycle pass": "passe du cycle de vie",
   "entry-point pass": "passe des points d'entrée", "variant search": "recherche de variantes", "history lens": "historique git", "dependency reachability": "atteignabilité des dépendances",
   "dependency parsers": "parseurs des dépendances", "chain step": "recherche de chaînes" };
-const NOT_EXAMINED = "non examiné : faille basse, la seconde vérification de Cloudflare ne cherche pas le fait de production";
+const DISMISSED = "aucun : faille écartée par la seconde vérification";
 
 function parseArgs(argv) {
   const opts = { out: null, help: false };
@@ -57,6 +58,17 @@ function walk(dir, name, depth = 0, out = []) {
 // Text from an agent: one line, no control characters, no backtick that would end a code span, no long dash.
 const clean = (value, max = 600) => (typeof value === "string" ? value : "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/[\u2013\u2014]/g, "-").replace(/`/g, "'").trim().slice(0, max);
 
+/**
+ * The deployment fact of a finding that no checker gave one (a low finding, checked by Cloudflare's checker): the open
+ * question built from the finding, which the driver rewrites with the deployment-question method (`origin: finding`).
+ */
+function questionOf(f, check) {
+  const pre = check && typeof check.preconditions === "string" && !/^\s*(none|aucune?)\s*\.?\s*$/i.test(check.preconditions) ? clean(check.preconditions, 300) : "";
+  const attacker = clean(f.attacker, 200) || "l'attaquant de la faille";
+  return { question: `En production, ${attacker} peut-il atteindre ${clean(f.file, 300)}:${f.line} comme la faille le décrit${pre ? ` (conditions : ${pre})` : ""} ?`,
+    if_yes: "exploitable", if_no: "dormante", check: "", status: "question ouverte", origin: "finding" };
+}
+
 /** The verdict of verification of one finding of final.json, and its deployment fact. */
 function entryOf(f, section, method, raw) {
   const m = method.get(f.id);
@@ -72,7 +84,9 @@ function entryOf(f, section, method, raw) {
   } else {
     verification = check ? { checker: CHECKER.cloudflare, verdict: CLOUDFLARE_VERDICT[check.verdict] || clean(check.verdict), reason: clean(check.reason), evidence: clean(check.evidence) }
       : { checker: CHECKER.none, verdict: "non vérifiée", reason: "", evidence: "" };
-    deployment = f.holds_if ? { question: clean(f.holds_if), if_yes: "exploitable", if_no: "", check: "", status: "question ouverte" } : { question: NOT_EXAMINED, if_yes: "", if_no: "", check: "", status: "non examiné" };
+    deployment = f.holds_if ? { question: clean(f.holds_if), if_yes: "exploitable", if_no: "", check: "", status: "question ouverte" }
+      : section === "écartée" ? { question: DISMISSED, if_yes: "", if_no: "", check: "", status: "aucun" }
+        : questionOf(f, check);
   }
   return { id: f.id, section, severity: SEVERITY[severity] || clean(severity) || "non précisée", title: clean(f.title, 200), file: clean(f.file, 300), line: f.line, step: STEP[f.step] || clean(f.step || ""), verification, deployment };
 }

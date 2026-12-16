@@ -40,8 +40,20 @@ test("the verdict says which checker gave it: the method for medium and above, C
   assert.equal(byId[v2].verification.verdict, "vrai positif, primitive");
   assert.equal(byId[lowA].verification.checker, "seconde vérification de Cloudflare");
   assert.equal(byId[lowA].verification.verdict, "confirmée");
-  assert.equal(byId[lowA].deployment.status, "non examiné");
   assert.equal(byId[ids.v001[4]].deployment.status, "aucun", "the code alone settles it");
+});
+
+test("a low finding, checked by Cloudflare's checker, gets an open deployment question built from the finding", () => {
+  const { data, md, ids } = reported();
+  const byId = Object.fromEntries(data.findings.map((f) => [f.id, f]));
+  const [lowA, lowB] = ids.l001;
+  const low = byId[lowA].deployment;
+  assert.equal(low.status, "question ouverte");
+  assert.equal(low.origin, "finding", "the driver writes the fact itself with the deployment-question method");
+  assert.match(low.question, /src\/api\.js:8/);
+  assert.ok(data.facts.find((x) => x.id === low.fact).findings.includes(lowA), "listed with the production facts");
+  assert.equal(byId[lowB].deployment.status, "aucun", "a refuted finding has nothing to check in production");
+  assert.doesNotMatch(md, /non examiné/);
 });
 
 test("the production facts to check: one for each open question, with its findings and the read-only check that is only proposed", () => {
