@@ -1,0 +1,7 @@
+{
+  "name": "element-security",
+  "description": "Les briques internes des audits de sécurité de Node Studio, appelées par le plugin security. Masquées du menu /.",
+  "author": { "name": "Node Studio" },
+  "repository": "https://github.com/Juuu2pomme/security-skills",
+  "license": "MIT"
+}

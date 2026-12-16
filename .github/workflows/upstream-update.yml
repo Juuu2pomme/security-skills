@@ -1,0 +1,323 @@
+name: Upstream update
+
+# Every Monday: fetch both upstream sources, stage a new mirror commit, attempt the merge into main,
+# run the CI on it, then merge and tag, or leave a pull request open with the reasons.
+# The decision is scripts/upstream_update.py (pure function, tested in tests/). See UPSTREAM.md.
+#
+# Branches written by this workflow:
+#   upstream-next    the new mirror commit (child of upstream), staged until main takes it
+#   upstream-update  the candidate: main + merge of upstream-next + new base commits in UPSTREAM.md
+#                    (only the mirror commit when the merge conflicts)
+# upstream only moves when main contains upstream-next, so the structure check of other pull
+# requests keeps comparing main with the mirror main actually merged.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream-update
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_BRANCH: upstream-update
+  NEXT_BRANCH: upstream-next
+  CLOUDFLARE_URL: https://github.com/cloudflare/security-audit-skill.git
+  VIBE_SECURITY_URL: https://github.com/raroque/vibe-security-skill.git
+
+jobs:
+  prepare:
+    name: Refresh the mirror and attempt the merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Writes upstream-next and upstream-update only. No upstream code runs in this job:
+    # sources are fetched as git objects and merged, never executed.
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.mirror.outputs.changed }}
+      mirror: ${{ steps.mirror.outputs.mirror }}
+      cloudflare-sha: ${{ steps.mirror.outputs.cloudflare-sha }}
+      vibe-security-sha: ${{ steps.mirror.outputs.vibe-security-sha }}
+      candidate: ${{ steps.merge.outputs.candidate }}
+      conflict: ${{ steps.merge.outputs.conflict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin '+refs/heads/upstream*:refs/remotes/origin/upstream*'
+
+      # A blocked update merged by hand: main now contains upstream-next, upstream catches up.
+      - name: Catch up the mirror branch
+        run: |
+          set -euo pipefail
+          next="refs/remotes/origin/${NEXT_BRANCH}"
+          if git rev-parse --verify --quiet "$next" >/dev/null \
+            && git merge-base --is-ancestor "$next" origin/main \
+            && ! git merge-base --is-ancestor "$next" origin/upstream; then
+            git push origin "${next}:refs/heads/upstream"
+            git update-ref refs/remotes/origin/upstream "$next"
+            echo "upstream fast-forwarded to ${NEXT_BRANCH}"
+          fi
+
+      # Raw copies, byte for byte: each folder gets the tree of the default branch of its source,
+      # without .git, through git objects only (no checkout, no filter, no hook).
+      - name: Build the new mirror commit
+        id: mirror
+        run: |
+          set -euo pipefail
+          fetch_tree() {
+            git fetch --no-tags --quiet "$1" HEAD
+            git rev-parse FETCH_HEAD
+          }
+          cf_sha=$(fetch_tree "$CLOUDFLARE_URL")
+          vs_sha=$(fetch_tree "$VIBE_SECURITY_URL")
+          # A scratch index: the work tree and the real index stay untouched.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/mirror.index"
+          git read-tree origin/upstream
+          git rm -r -q -f --cached --ignore-unmatch -- upstream/cloudflare upstream/vibe-security
+          git read-tree --prefix=upstream/cloudflare/ "${cf_sha}^{tree}"
+          git read-tree --prefix=upstream/vibe-security/ "${vs_sha}^{tree}"
+          root=$(git write-tree)
+          unset GIT_INDEX_FILE
+          {
+            echo "cloudflare-sha=${cf_sha}"
+            echo "vibe-security-sha=${vs_sha}"
+            echo "cloudflare-date=$(git log -1 --format=%cs "$cf_sha")"
+            echo "vibe-security-date=$(git log -1 --format=%cs "$vs_sha")"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$root" = "$(git rev-parse 'origin/upstream^{tree}')" ]; then
+            echo "Nothing new upstream."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mirror=$(git commit-tree "$root" -p origin/upstream \
+            -m "Mirror the upstream sources" \
+            -m "cloudflare/security-audit-skill ${cf_sha}" \
+            -m "raroque/vibe-security-skill ${vs_sha}")
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "mirror=${mirror}" >> "$GITHUB_OUTPUT"
+
+      - name: Merge into main and update UPSTREAM.md
+        id: merge
+        if: steps.mirror.outputs.changed == 'true'
+        env:
+          MIRROR: ${{ steps.mirror.outputs.mirror }}
+          CF_SHA: ${{ steps.mirror.outputs.cloudflare-sha }}
+          CF_DATE: ${{ steps.mirror.outputs.cloudflare-date }}
+          VS_SHA: ${{ steps.mirror.outputs.vibe-security-sha }}
+          VS_DATE: ${{ steps.mirror.outputs.vibe-security-date }}
+        run: |
+          set -euo pipefail
+          # Our script as main has it, copied before the merge brings in anything else.
+          tool="$RUNNER_TEMP/upstream_update.py"
+          cp scripts/upstream_update.py "$tool"
+          git checkout -q -B "$CANDIDATE_BRANCH" origin/main
+          # One merge commit carries the sources and their new base commits: the tag points at it,
+          # and `git revert -m 1 <tag>` undoes both.
+          if git merge --no-ff --no-commit "$MIRROR"; then
+            python3 "$tool" set-base-commit --upstream-md UPSTREAM.md \
+              --folder upstream/cloudflare/ --sha "$CF_SHA" --date "$CF_DATE"
+            python3 "$tool" set-base-commit --upstream-md UPSTREAM.md \
+              --folder upstream/vibe-security/ --sha "$VS_SHA" --date "$VS_DATE"
+            git add UPSTREAM.md
+            git commit -q -m "Merge the upstream sources" \
+              -m "cloudflare/security-audit-skill ${CF_SHA}" \
+              -m "raroque/vibe-security-skill ${VS_SHA}"
+            conflict=false
+          else
+            git merge --abort
+            # The pull request then carries the mirror commit alone; GitHub shows the conflict.
+            git checkout -q -B "$CANDIDATE_BRANCH" "$MIRROR"
+            conflict=true
+          fi
+          candidate=$(git rev-parse HEAD)
+          git push --force origin "${MIRROR}:refs/heads/${NEXT_BRANCH}" "${candidate}:refs/heads/${CANDIDATE_BRANCH}"
+          echo "candidate=${candidate}" >> "$GITHUB_OUTPUT"
+          echo "conflict=${conflict}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI on the candidate
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true' && needs.prepare.outputs.conflict == 'false'
+    # Upstream tests run here, read-only and without secrets.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.candidate }}
+      mirror-ref: upstream-next
+
+  decide:
+    name: Decide and apply
+    needs: [prepare, ci]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # fast-forward main and upstream, push the tag
+      pull-requests: write # open or update the pull request
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      reasons: ${{ steps.decide.outputs.reasons }}
+      tag: ${{ steps.merge.outputs.tag }}
+      pr-url: ${{ steps.pr.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Decide
+        id: decide
+        env:
+          CI_RESULT: ${{ needs.ci.result }}
+          MIRROR: ${{ needs.prepare.outputs.mirror }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/upstream*:refs/remotes/origin/upstream*'
+          # The branches must still be what the CI tested.
+          test "$(git rev-parse "origin/${NEXT_BRANCH}")" = "$MIRROR"
+          test "$(git rev-parse "origin/${CANDIDATE_BRANCH}")" = "$CANDIDATE"
+          work="$RUNNER_TEMP/decision"
+          mkdir -p "$work"
+          git diff --no-renames --no-ext-diff --no-textconv origin/upstream "$MIRROR" -- > "$work/upstream.diff"
+          status=0
+          git merge-tree --write-tree --name-only --no-messages origin/main "$MIRROR" > "$work/merge-tree.txt" || status=$?
+          case "$status" in
+            0) : > "$work/conflicts.txt" ;;
+            1) tail -n +2 "$work/merge-tree.txt" > "$work/conflicts.txt" ;;
+            *) echo "git merge-tree failed ($status)"; exit "$status" ;;
+          esac
+          action=$(python3 scripts/upstream_update.py decide --diff "$work/upstream.diff" \
+            --conflicts "$work/conflicts.txt" --ci "$CI_RESULT" --report "$work/reasons.md")
+          echo "Decision: ${action}"
+          cat "$work/reasons.md"
+          echo "action=${action}" >> "$GITHUB_OUTPUT"
+          # One line for Telegram: no newline can reach GITHUB_OUTPUT.
+          echo "reasons=$(tr '\r\n' '  ' < "$work/reasons.md" | cut -c1-700)" >> "$GITHUB_OUTPUT"
+
+      - name: Merge into main and tag
+        id: merge
+        if: steps.decide.outputs.action == 'merge'
+        env:
+          MIRROR: ${{ needs.prepare.outputs.mirror }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          day=$(date -u +%Y-%m-%d)
+          tag="upstream-${day}"
+          n=1
+          while git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; do
+            n=$((n + 1))
+            tag="upstream-${day}-${n}"
+          done
+          git tag "$tag" "$CANDIDATE"
+          # Fast-forward only: if main moved since the candidate was built, the push fails.
+          git push --atomic origin "${CANDIDATE}:refs/heads/main" "${MIRROR}:refs/heads/upstream" "refs/tags/${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        id: pr
+        if: steps.decide.outputs.action == 'stop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFLICT: ${{ needs.prepare.outputs.conflict }}
+          CF_SHA: ${{ needs.prepare.outputs.cloudflare-sha }}
+          VS_SHA: ${{ needs.prepare.outputs.vibe-security-sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            echo "La mise à jour automatique de l'amont s'est arrêtée. Raisons :"
+            echo
+            cat "$RUNNER_TEMP/decision/reasons.md"
+            echo
+            echo "- cloudflare/security-audit-skill : \`${CF_SHA}\`"
+            echo "- raroque/vibe-security-skill : \`${VS_SHA}\`"
+            echo "- Exécution : ${RUN_URL}"
+            echo
+            echo "Pour la fusionner à la main :"
+            echo
+            if [ "$CONFLICT" = "true" ]; then
+              echo "1. Cette branche ne porte que le nouveau miroir. Fusionner \`main\` dedans, résoudre les conflits, puis reporter les deux commits ci-dessus dans le tableau des sources de \`UPSTREAM.md\`."
+            else
+              echo "1. Relire la différence des scripts signalés. Les commits de base de \`UPSTREAM.md\` sont déjà à jour."
+            fi
+            echo "2. Fusionner cette PR. L'exécution suivante avance \`upstream\` sur \`${NEXT_BRANCH}\` ; sans attendre : \`git push origin origin/${NEXT_BRANCH}:upstream\`."
+            echo "3. Poser l'étiquette \`upstream-<date>\` sur le commit fusionné."
+          } > "$body"
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$CANDIDATE_BRANCH" --base main \
+            --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+            url=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          else
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --head "$CANDIDATE_BRANCH" --base main \
+              --title "Mise à jour de l'amont du $(date -u +%d/%m/%Y)" --body-file "$body")
+          fi
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+
+  notify:
+    name: Telegram
+    needs: [prepare, ci, decide]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # Sends nothing, and does not fail, when the secrets are missing.
+      - name: Send the Telegram message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          CHANGED: ${{ needs.prepare.outputs.changed }}
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          ACTION: ${{ needs.decide.outputs.action }}
+          REASONS: ${{ needs.decide.outputs.reasons }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          PR_URL: ${{ needs.decide.outputs.pr-url }}
+          CF_SHA: ${{ needs.prepare.outputs.cloudflare-sha }}
+          VS_SHA: ${{ needs.prepare.outputs.vibe-security-sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "$PREPARE_RESULT" = "success" ] && [ "$CHANGED" = "false" ]; then
+            echo "Nothing new upstream, no message."
+            exit 0
+          fi
+          if [ "$DECIDE_RESULT" = "success" ] && [ "$ACTION" = "merge" ]; then
+            msg="security-skills : amont fusionné dans main, étiquette ${TAG}. Cloudflare ${CF_SHA:0:7}, vibe-security ${VS_SHA:0:7}."
+          elif [ "$DECIDE_RESULT" = "success" ] && [ "$ACTION" = "stop" ]; then
+            msg="security-skills : mise à jour de l'amont bloquée. ${REASONS} PR : ${PR_URL}"
+          else
+            msg="security-skills : l'Action de mise à jour de l'amont a échoué. ${RUN_URL}"
+          fi
+          echo "$msg"
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "::notice::Telegram secrets missing, nothing sent."
+            exit 0
+          fi
+          args=(--data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" --data-urlencode "text=${msg}"
+            --data-urlencode "disable_web_page_preview=true")
+          if [ -n "${TELEGRAM_THREAD_ID:-}" ]; then
+            args+=(--data-urlencode "message_thread_id=${TELEGRAM_THREAD_ID}")
+          fi
+          # The token goes through curl's config on stdin, never on its command line.
+          if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TELEGRAM_BOT_TOKEN" \
+            | curl -fsS --max-time 20 --retry 2 -o /dev/null -K - "${args[@]}"; then
+            echo "::warning::Telegram message not sent."
+          fi
