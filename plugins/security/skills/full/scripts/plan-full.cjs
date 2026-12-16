@@ -38,6 +38,7 @@ const ADVISE = path.join(CLOUDFLARE, "advise.cjs");
 const { COST } = require(ADVISE);
 const { LIMITS: MERGE_LIMITS } = require(path.join(CLOUDFLARE, "unit-review", "merge-units.cjs"));
 const SECOND_CHECK = require("./second-check.cjs");
+const { readOptions, usage } = require("./common.cjs");
 const EXIT_SYMLINKS = 11;
 
 // The passes of advise.cjs that /security:full runs only with --deep. Every other step of advise.cjs is the base audit,
@@ -62,21 +63,15 @@ const CHAIN_STEP = Object.freeze({ step: "chain search", doc: "scripts/chain-sea
 
 function parseArgs(argv) {
   const opts = { repo: null, deep: false, out: null, json: false, help: false, pass: [] };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
-    if (arg === "--deep") { opts.deep = true; continue; }
-    if (arg === "--json") { opts.json = true; continue; }
-    if (arg === "--accept-symlinks" || arg === "--skip-symlinks") { opts.pass.push(arg); continue; }
-    if (!["--repo", "--out", "--scope", "--exclude"].includes(arg)) throw new Error(`unknown argument ${arg}`);
-    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
-    const value = argv[i + 1];
-    i += 1;
-    if (arg === "--repo") opts.repo = path.resolve(value);
-    else if (arg === "--out") opts.out = path.resolve(value);
+  const flags = ["--deep", "--json", "--accept-symlinks", "--skip-symlinks"];
+  const help = readOptions(argv, 0, { flags, values: ["--repo", "--out", "--scope", "--exclude"] }, (arg, value) => {
+    if (arg === "--deep" || arg === "--json") opts[arg.slice(2)] = true;
+    else if (arg === "--repo" || arg === "--out") opts[arg.slice(2)] = path.resolve(value);
+    else if (value === true) opts.pass.push(arg);
     else opts.pass.push(arg, value);
-  }
-  if (!opts.help && !opts.repo) throw new Error("--repo is required");
+  });
+  if (help) return { ...opts, help: true };
+  if (!opts.repo) throw new Error("--repo is required");
   return opts;
 }
 
@@ -161,7 +156,7 @@ function render(p) {
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`plan-full: ${error.message}\n`); return 2; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename)); return 0; }
   let result;
   try { result = plan(opts); } catch (error) { process.stderr.write(`plan-full: ${error.message}\n`); return 2; }
   if (result.stderr) process.stderr.write(result.stderr);

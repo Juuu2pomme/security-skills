@@ -28,6 +28,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const { readOptions, usage } = require("./common.cjs");
 
 const MARKER = "=== MAP DATA ===";
 const EXIT_NO_MAP = 3;
@@ -103,17 +104,12 @@ function parseArgs(argv) {
   const opts = { command: argv[0], repo: null, out: null, reply: null, skill: null, scope: [], exclude: [], help: false };
   if (["--help", "-h", undefined].includes(opts.command)) return { ...opts, help: true };
   if (!["prompt", "accept"].includes(opts.command)) throw new Error(`unknown command ${opts.command}: prompt or accept`);
-  for (let i = 1; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
-    const key = { "--repo": "repo", "--out": "out", "--reply": "reply", "--skill": "skill", "--scope": "scope", "--exclude": "exclude" }[arg];
-    if (!key) throw new Error(`unknown argument ${arg}`);
-    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
-    const value = argv[i + 1];
-    i += 1;
+  const help = readOptions(argv, 1, { values: ["--repo", "--out", "--reply", "--skill", "--scope", "--exclude"] }, (arg, value) => {
+    const key = arg.slice(2);
     if (Array.isArray(opts[key])) opts[key].push(value.replace(/^\.\//, "").replace(/\/+$/, ""));
     else opts[key] = path.resolve(value);
-  }
+  });
+  if (help) return { ...opts, help: true };
   const need = opts.command === "prompt" ? ["repo", "out"] : ["reply", "out"];
   for (const k of need) if (!opts[k]) throw new Error(`--${k} is required`);
   opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
@@ -256,7 +252,7 @@ function accept(opts) {
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`repo-map: ${error.message}\n`); return 2; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename)); return 0; }
   try {
     return opts.command === "prompt" ? writePrompt(opts) : accept(opts);
   } catch (error) { process.stderr.write(`repo-map: ${error.message}\n`); return 2; }

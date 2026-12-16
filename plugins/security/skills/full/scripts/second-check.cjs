@@ -35,6 +35,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { readJsonOrThrow, readOptions, usage } = require("./common.cjs");
 
 // Findings of the method in one prompt: the method traces each one along its path, so a prompt holds fewer of them
 // than a prompt of Cloudflare's checker (10).
@@ -51,15 +52,10 @@ function parseArgs(argv) {
   if (["--help", "-h", undefined].includes(opts.command)) return { ...opts, help: true };
   if (!["prompts", "accept"].includes(opts.command)) throw new Error(`unknown command ${opts.command}: prompts or accept`);
   const keys = { "--findings": "findings", "--report": "report", "--out": "out", "--repo": "repo", "--skill": "skill", "--method": "method", "--check": "check", "--replies": "replies", "--batch": "batch" };
-  for (let i = 1; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
-    const key = keys[arg];
-    if (!key) throw new Error(`unknown argument ${arg}`);
-    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
-    opts[key] = key === "batch" ? Number(argv[i + 1]) : path.resolve(argv[i + 1]);
-    i += 1;
-  }
+  const help = readOptions(argv, 1, { values: Object.keys(keys) }, (arg, value) => {
+    opts[keys[arg]] = keys[arg] === "batch" ? Number(value) : path.resolve(value);
+  });
+  if (help) return { ...opts, help: true };
   if (!Number.isInteger(opts.batch) || opts.batch < 1) throw new Error("--batch: a positive whole number");
   const need = opts.command === "prompts" ? ["findings", "out"] : ["check", "replies", "out"];
   for (const k of need) if (!opts[k]) throw new Error(`--${k} is required`);
@@ -68,9 +64,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-const readJson = (file, what) => {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch (error) { throw new Error(`cannot read the ${what} ${file} (${error.code || error.message})`); }
-};
 const cloudflare = (skill, file) => require(path.join(skill, file));
 
 /** The directory of the verification method: --method, or where an install puts it beside this skill. */
@@ -141,9 +134,9 @@ function chunks(list, size) {
 function writePrompts(opts) {
   const merge = cloudflare(opts.skill, "unit-review/merge-units.cjs");
   const gate = cloudflare(opts.skill, "diff-review/gate.cjs");
-  const data = readJson(opts.findings, "findings");
+  const data = readJsonOrThrow(opts.findings, "findings");
   if (!Array.isArray(data.findings)) throw new Error(`${opts.findings} holds no findings: give a findings.json of merge-units.cjs or a cross-unit.json`);
-  const report = opts.report === opts.findings ? data : readJson(opts.report, "report");
+  const report = opts.report === opts.findings ? data : readJsonOrThrow(opts.report, "report");
   const plan = { threat_model: report.threat_model || null, scope: Array.isArray(report.scope) ? report.scope : [] };
   const floor = gate.SEVERITIES.indexOf(METHOD_FLOOR);
   const toCheck = data.findings.filter((f) => !f.check);
@@ -248,11 +241,11 @@ function readCloudflareReply(raw, prompt, gate, merge) {
 }
 
 function accept(opts) {
-  const manifest = readJson(path.join(opts.check, "batches.json"), "prompt index");
+  const manifest = readJsonOrThrow(path.join(opts.check, "batches.json"), "prompt index");
   if (manifest.kind !== "second-check" || !Array.isArray(manifest.prompts)) throw new Error(`${opts.check}/batches.json is not the index of second-check.cjs prompts`);
   const merge = cloudflare(opts.skill, "unit-review/merge-units.cjs");
   const gate = cloudflare(opts.skill, "diff-review/gate.cjs");
-  const data = readJson(manifest.findings, "findings");
+  const data = readJsonOrThrow(manifest.findings, "findings");
   const rows = new Map();
   const verdicts = [];
   const chains = [];
@@ -285,12 +278,12 @@ function accept(opts) {
   return missing.length ? EXIT_MISSING : 0;
 }
 
-module.exports = { BATCH, METHOD_FLOOR, parseArgs };
+module.exports = { BATCH, CHECKERS, METHOD_FLOOR, parseArgs };
 
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`second-check: ${error.message}\n`); return 2; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "").replace(/BATCH\)/, `${BATCH})`)); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename).replace(/BATCH\)/, `${BATCH})`)); return 0; }
   try {
     return opts.command === "prompts" ? writePrompts(opts) : accept(opts);
   } catch (error) { process.stderr.write(`second-check: ${error.message}\n`); return 2; }

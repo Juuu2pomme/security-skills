@@ -18,6 +18,8 @@
 
 const fs = require("fs");
 const path = require("path");
+const { readJson, readOptions, usage, walk } = require("./common.cjs");
+const { CHECKERS } = require("./second-check.cjs");
 
 const CHECKER = { method: "méthode de vérification", cloudflare: "seconde vérification de Cloudflare", none: "aucune" };
 const SEVERITY = { critical: "critique", high: "haute", medium: "moyenne", low: "basse" };
@@ -31,28 +33,9 @@ const DISMISSED = "aucun : faille écartée par la seconde vérification";
 
 function parseArgs(argv) {
   const opts = { out: null, help: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === "--help" || argv[i] === "-h") return { ...opts, help: true };
-    if (argv[i] !== "--out" || i + 1 >= argv.length) throw new Error(`unknown argument ${argv[i]}`);
-    opts.out = path.resolve(argv[i + 1]);
-    i += 1;
-  }
+  if (readOptions(argv, 0, { values: ["--out"] }, (arg, value) => { opts.out = path.resolve(value); })) return { ...opts, help: true };
   if (!opts.out) throw new Error("--out is required");
   return opts;
-}
-
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
-
-function walk(dir, name, depth = 0, out = []) {
-  if (depth > 5) return out;
-  let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory() && !/^[_.]/.test(e.name) && !["src", "node_modules", "skill"].includes(e.name)) walk(p, name, depth + 1, out);
-    else if (e.isFile() && e.name === name) out.push(p);
-  }
-  return out;
 }
 
 // Text from an agent: one line, no control characters, no backtick that would end a code span, no long dash.
@@ -97,7 +80,7 @@ function build(opts) {
   const method = new Map();
   for (const file of walk(opts.out, "verify-verdicts.json")) {
     const data = readJson(file);
-    for (const v of (data && Array.isArray(data.verdicts) ? data.verdicts : [])) if (v && v.checker === "verify-finding" && typeof v.id === "string" && !method.has(v.id)) method.set(v.id, v);
+    for (const v of (data && Array.isArray(data.verdicts) ? data.verdicts : [])) if (v && v.checker === CHECKERS.method && typeof v.id === "string" && !method.has(v.id)) method.set(v.id, v);
   }
   // The findings as the merges wrote them, for the fields that final.json does not keep (the severity of a refuted one).
   const raw = new Map();
@@ -154,7 +137,7 @@ function render(data) {
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`verification-report: ${error.message}\n`); return 2; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename)); return 0; }
   let data;
   try { data = build(opts); } catch (error) { process.stderr.write(`verification-report: ${error.message}\n`); return 2; }
   fs.writeFileSync(path.join(opts.out, "verification.json"), `${JSON.stringify(data, null, 2)}\n`);

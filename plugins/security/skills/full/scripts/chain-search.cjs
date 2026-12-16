@@ -27,6 +27,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { readJson, readOptions, usage, walk } = require("./common.cjs");
 
 const LIMITS = Object.freeze({ findings: 40, primitives: 40, dismissed: 60, chains: 20, steps: 12, text: 600 });
 
@@ -98,34 +99,12 @@ function parseArgs(argv) {
   if (["--help", "-h", undefined].includes(opts.command)) return { ...opts, help: true };
   if (opts.command !== "prompt") throw new Error(`unknown command ${opts.command}: prompt`);
   const keys = { "--out": "out", "--repo": "repo", "--dir": "dir", "--map": "map", "--skill": "skill" };
-  for (let i = 1; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
-    if (!keys[arg]) throw new Error(`unknown argument ${arg}`);
-    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
-    opts[keys[arg]] = path.resolve(argv[i + 1]);
-    i += 1;
-  }
+  if (readOptions(argv, 1, { values: Object.keys(keys) }, (arg, value) => { opts[keys[arg]] = path.resolve(value); })) return { ...opts, help: true };
   if (!opts.out) throw new Error("--out is required");
   opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
   opts.dir = opts.dir || path.join(opts.out, "chain-search", "prompts");
   opts.map = opts.map || path.join(opts.out, "map", "repo-map.json");
   return opts;
-}
-
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
-
-/** The files named `name` below `dir`, as Cloudflare's final report walks an audit: no directory that starts with `_` or `.`. */
-function walk(dir, name, depth = 0, out = []) {
-  if (depth > 5) return out;
-  let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory() && !/^[_.]/.test(e.name) && !["src", "node_modules", "skill"].includes(e.name)) walk(p, name, depth + 1, out);
-    else if (e.isFile() && e.name === name) out.push(p);
-  }
-  return out;
 }
 
 function writePrompt(opts) {
@@ -216,7 +195,7 @@ function writePrompt(opts) {
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`chain-search: ${error.message}\n`); return 2; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename)); return 0; }
   try { return writePrompt(opts); } catch (error) { process.stderr.write(`chain-search: ${error.message}\n`); return 2; }
 }
 

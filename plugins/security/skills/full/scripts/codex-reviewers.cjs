@@ -32,6 +32,7 @@
 const childProcess = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { readOptions, usage } = require("./common.cjs");
 
 const EXIT = Object.freeze({ usage: 2, noSelfTest: 5, sandboxed: 6 });
 const SINGLE = ["--out", "--packets", "--replies", "--marker", "--repo", "--model", "--launcher", "--skill", "--parallel", "--timeout", "--retries"];
@@ -43,17 +44,12 @@ function parseArgs(argv) {
   const opts = { command: argv[0], read: [], only: [], yes: false, help: false };
   if (["--help", "-h", undefined].includes(opts.command)) return { ...opts, help: true };
   if (!NEED[opts.command]) throw new Error(`unknown command ${opts.command}: self-test or run`);
-  for (let i = 1; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--help" || arg === "-h") return { ...opts, help: true };
-    if (arg === "--yes") { opts.yes = true; continue; }
-    if (![...SINGLE, ...REPEATED].includes(arg)) throw new Error(`unknown argument ${arg}`);
-    if (i + 1 >= argv.length) throw new Error(`${arg} needs a value`);
+  const help = readOptions(argv, 1, { flags: ["--yes"], values: [...SINGLE, ...REPEATED] }, (arg, raw) => {
     const key = arg.slice(2);
-    const value = PATHS.includes(key) ? path.resolve(argv[i + 1]) : argv[i + 1];
+    const value = PATHS.includes(key) ? path.resolve(raw) : raw;
     if (REPEATED.includes(arg)) opts[key].push(value); else opts[key] = value;
-    i += 1;
-  }
+  });
+  if (help) return { ...opts, help: true };
   for (const key of NEED[opts.command]) if (!opts[key]) throw new Error(`--${key} is required`);
   opts.launcher = opts.launcher || "codex";
   opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
@@ -112,7 +108,7 @@ function run(opts) {
 function main(argv) {
   let opts;
   try { opts = parseArgs(argv); } catch (error) { process.stderr.write(`codex-reviewers: ${error.message}\n`); return EXIT.usage; }
-  if (opts.help) { process.stdout.write(fs.readFileSync(__filename, "utf8").split("*/")[0].replace(/^[\s\S]*?\/\*\*/, "").replace(/^ \* ?/gm, "")); return 0; }
+  if (opts.help) { process.stdout.write(usage(__filename)); return 0; }
   if (insideCodexSandbox()) { process.stderr.write(`${SANDBOXED}\n`); return EXIT.sandboxed; }
   try {
     return opts.command === "self-test" ? selfTest(opts) : run(opts);
