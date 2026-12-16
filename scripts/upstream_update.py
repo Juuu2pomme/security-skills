@@ -156,7 +156,8 @@ def parse_diff(diff):
         elif in_hunk:
             if line.startswith("+"):
                 current.added.append(line[1:])
-        elif line.startswith(("new file mode ", "new mode ")):
+        elif line.startswith(("new file mode ", "new mode ")) or re.match(r"index \S+ \d{6}$", line.rstrip()):
+            # `index a..b <mode>` carries the mode of a file whose mode did not change.
             mode = line.rstrip().rsplit(" ", 1)[-1]
             current.executable = mode == "100755"
             current.symlink = mode == "120000"
