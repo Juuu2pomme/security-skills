@@ -1,6 +1,6 @@
 ---
 name: full
-description: "Full security audit of a repository: Cloudflare's base audit (one reviewer for each unit of files, second check, cross-unit pass, dependency check), with --deep for its advanced passes. States the agents and the time and asks before it starts; writes the report outside the audited repository."
+description: "Full security audit of a repository: a map of the whole repository, then Cloudflare's base audit (one reviewer for each unit of files, second check, cross-unit pass, dependency check), with --deep for its advanced passes. States the agents and the time and asks before it starts; writes the report outside the audited repository."
 argument-hint: "[--deep] [--out <dir>] [--scope <path>] [--exclude <path>]"
 disable-model-invocation: true
 ---
@@ -55,13 +55,19 @@ Run the steps that `plan-full.cjs` listed, in its order, and no other. The scrip
 
 | Step of the plan | Section of `UNIT-REVIEW.md` |
 |---|---|
-| unit review + second check | `Steps` 1 to 3, `Failures`, then `Second check` with `--check-severity low` |
-| cross-unit pass, round 1 and round 2 | `Cross-unit pass`, then `Second check of new findings` |
+| repository map | none: `Repository map` below, before the plan of the units |
+| unit review + second check | `Steps` 1 to 3, `Failures`, then `Second check` with `--check-severity low`. Give `plan-units.cjs` `--instructions "$OUT/map/unit-instructions.md"` |
+| cross-unit pass, round 1 and round 2 | `Cross-unit pass`, then `Second check of new findings`. Give the `cross-unit.cjs` command that writes the prompts of round 1 and of round 2 `--instructions "$OUT/map/cross-unit-instructions.md"`, and no other `cross-unit.cjs` command: there, `--instructions` would replace the instructions of another pass |
 | dependency check | `Dependency check` |
 | lifecycle pass, entry-point pass, dependency parsers, history lens, variant search (`--deep`) | their sections, each followed by the second check of its new findings |
 | chain step (`--deep`) | `Chain step` |
 
 - **Agents.** Start them as `UNIT-REVIEW.md` (`In an agent session`, step 2) and `DELEGATION.md` (`Notes for each harness`) say for your harness: read-only reviewers, the model of the session, effort high. In Claude Code, the `general-purpose` agent type with an explicit model. In Codex, `delegate/run-agents.cjs --harness codex`.
+- **Repository map.** Our step, before the plan of the units: one agent reads the whole repository and maps the identities the code acts with and their rights, the tools a model can call, the places where text is written then read by a prompt, the outputs, and the chains across files. The unit packets and the cross-unit prompts point to the map, so that a chain whose parts sit in several units is seen.
+  1. `node "$FULL_DIR/scripts/repo-map.cjs" prompt --repo <checkout> --out "$OUT/map" --skill "$SKILL_DIR"`, with the `--scope` and `--exclude` options of the plan.
+  2. Start one read-only agent, as for a unit, with the prompt `$OUT/map/prompt/map.md` (data marker `=== MAP DATA ===`). Save its reply in `$OUT/map/replies/map.txt`. With `delegate/run-agents.cjs`: `--packets "$OUT/map/prompt" --replies "$OUT/map/replies" --marker "=== MAP DATA ==="`.
+  3. `node "$FULL_DIR/scripts/repo-map.cjs" accept --reply "$OUT/map/replies/map.txt" --out "$OUT/map" --skill "$SKILL_DIR"` writes `$OUT/map/REPO-MAP.md` and the two instruction files. Exit 3: the reply holds no map; run the agent again once; when it fails again, plan the units and run the cross-unit pass without `--instructions`, and name the missing map as a gap in the report.
+  4. The reviewers read `REPO-MAP.md` outside the checkout. With `delegate/run-agents.cjs`, give the unit review and the cross-unit pass `--read "$OUT/map"`.
 - **OSV.** Give `scan-deps.cjs` `--advisories --yes` only when the user agreed to send the package names. Without that answer, run it without `--advisories` and name the missing vulnerability check in the report. Fetch dependency sources only when the user agreed.
 - **Second unit pass.** Only when the user said yes (`Second unit pass`).
 
@@ -73,7 +79,7 @@ node "$SKILL_DIR/unit-review/final-report.cjs" --out "$OUT" --repo <checkout>
 
 It writes `$OUT/FINAL-REPORT.md` and `$OUT/final.json`, in English. Exit 3 means the report names gaps. In a base audit, the gap `The variant search did not run` comes from the passes left out, not from a failure: say so, and that `--deep` runs it.
 
-Then write `$OUT/RAPPORT.md`, in French unless the user asked for another language: the same report, translated from `final.json` and `FINAL-REPORT.md`, in the same order (findings by severity with file, line, attacker, impact and fix; primitives; facts for the owners; refuted and not security, one line each; gaps), with a header that gives the repository, the commit, the date, the mode (base or deep), the passes left out, and the model. Translate only: add no finding, drop none, change no severity or verdict. Never copy a secret value: the file and the line are enough.
+Then write `$OUT/RAPPORT.md`, in French unless the user asked for another language: the same report, translated from `final.json` and `FINAL-REPORT.md`, in the same order (findings by severity with file, line, attacker, impact and fix; primitives; facts for the owners; refuted and not security, one line each; gaps), with a header that gives the repository, the commit, the date, the mode (base or deep), the passes left out, the path of the repository map, and the model. Translate only: add no finding, drop none, change no severity or verdict. Never copy a secret value: the file and the line are enough.
 
 ## 6. Tell the user
 
