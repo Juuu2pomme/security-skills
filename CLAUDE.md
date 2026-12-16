@@ -2,7 +2,8 @@
 
 Skills d'audit de sécurité de Node Studio, publiés en dépôt public pour tous (montrés aux élèves des écoles où Julian enseigne). Deux plugins sur le modèle de `Tools/dev-skills` : `security` (les commandes) et `element-security` (les briques internes, masquées du menu).
 
-- Bases : un fork de `cloudflare/security-audit-skill` et de `raroque/vibe-security-skill`, suivis par une branche miroir `upstream` (voir `UPSTREAM.md` quand il existera).
+- Bases : un fork de `cloudflare/security-audit-skill` et de `raroque/vibe-security-skill`, suivis par une branche miroir `upstream` et copiés bruts sous `upstream/cloudflare/` et `upstream/vibe-security/` (voir `UPSTREAM.md`).
+- Un fichier sous `upstream/` ne change que pour poser un point d'accroche, listé dans `UPSTREAM.md`. `scripts/check_structure.py` le vérifie, lancé par la CI avec `python3 -m unittest discover -s tests` et les tests de Cloudflare.
 - Rien de propre à un client dans ce dépôt : ni nom, ni secret, ni rapport d'audit.
 
 ## Agent skills

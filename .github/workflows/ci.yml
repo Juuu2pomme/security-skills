@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cloudflare-tests:
+    name: Cloudflare tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: upstream/cloudflare
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # Same steps as upstream/cloudflare/.github/workflows/tests.yml, run from their folder.
+      # The scripts have no dependencies: there is no install step.
+      - name: No bidirectional or invisible characters
+        run: node .github/check-chars.cjs
+      - name: Validators
+        run: node --test skills/security-audit/*.test.cjs
+      - name: OMP source tool boundaries
+        run: python3 -B skills/security-audit/delegate/omp-source.test.py
+      - name: Diff review and unit review scripts
+        run: node --test skills/security-audit/diff-review/*.test.cjs skills/security-audit/unit-review/*.test.cjs
+      - name: Dependency check and delegation scripts
+        run: node --test skills/security-audit/deps/*.test.cjs skills/security-audit/delegate/*.test.cjs
+
+  structure:
+    name: Our tests and structure check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Our tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Fetch the mirror branch
+        run: git fetch --no-tags --depth=1 origin +refs/heads/upstream:refs/remotes/origin/upstream
+      - name: Structure check
+        run: python3 scripts/check_structure.py --upstream-ref origin/upstream
