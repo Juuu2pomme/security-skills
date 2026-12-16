@@ -25,6 +25,21 @@ On modifie le moins possible les fichiers amont. Nos ajouts vivent dans nos prop
 
 `scripts/check_structure.py`, lancé par la CI, échoue si un fichier sous `upstream/` diffère de la branche `upstream` (modifié, ajouté ou supprimé) sans figurer dans cette liste.
 
+## Mise à jour automatique
+
+Chaque lundi à 6 h UTC, et à la main depuis l'onglet Actions, `.github/workflows/upstream-update.yml` :
+
+1. récupère la branche par défaut des deux sources et prépare le nouveau miroir sur la branche `upstream-next` ;
+2. tente la fusion dans `main`, met à jour les commits de base du tableau ci-dessus et pousse le résultat sur la branche `upstream-update` ;
+3. fait tourner la CI sur ce résultat ;
+4. décide avec `scripts/upstream_update.py`, dont l'en-tête liste ce qui bloque.
+
+Si la décision est « fusionner », `main` avance sur `upstream-update`, `upstream` sur `upstream-next`, et l'étiquette `upstream-<AAAA-MM-JJ>` marque le commit de fusion, qui porte aussi les nouveaux commits de base. Sinon, une PR de `upstream-update` vers `main` reste ouverte avec les raisons. Après sa fusion à la main, l'exécution suivante avance `upstream` sur `upstream-next`.
+
+Pour annuler une fusion automatique : `git revert -m 1 upstream-<date>` sur `main`, puis remettre le miroir d'avant avec `git push --force origin upstream-<date>^2^:upstream` et supprimer `upstream-next`. Tant que l'amont n'a pas changé, l'exécution suivante repropose la même mise à jour : désactiver l'Action en attendant.
+
+Un message Telegram part après chaque fusion, blocage ou échec, si les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` existent (`TELEGRAM_THREAD_ID` en plus pour un fil de groupe). Sans eux, l'Action tourne et n'envoie rien.
+
 ## Points d'accroche
 
 Une ligne de liste par fichier amont modifié : le chemin entre accents graves, depuis la racine du dépôt, puis deux-points et ce que nous changeons, avec la raison. Par exemple, pour un fichier de Cloudflare, la ligne commence par un tiret suivi de `` `upstream/cloudflare/skills/security-audit/<fichier>` : ``. Seules les lignes de liste de cette section comptent.
