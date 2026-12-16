@@ -76,3 +76,4 @@ Cloudflare et vibe-security évoluent vite. La branche `upstream` garde une copi
 Pour recevoir ces mises à jour : `claude plugin marketplace update security-skills` dans Claude Code, `npx skills update` ailleurs.
 
 Le détail (sources, commits de base, fichiers amont que nous modifions et pourquoi) est dans [UPSTREAM.md](UPSTREAM.md).
+
