@@ -539,6 +539,7 @@ function build(opts) {
       // The security defaults of each framework or server whose configuration is a file of the unit (FRAMEWORK-DEFAULTS.md).
       const defaults = frameworks.frameworkSection(texts, path.join(__dirname, ".."));
       record.frameworks = defaults.chosen;
+      require("../security-skills/rubrics.cjs").addToUnit(texts, path.join(__dirname, ".."), record, companions, defaults); // security-skills hook (UPSTREAM.md)
       // The topics of the organisation context file that the words of the unit select.
       const topics = orgContext.contextSection(texts, context);
       if (context) record.org_context = topics.chosen;

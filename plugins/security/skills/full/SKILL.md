@@ -73,7 +73,7 @@ node "$SKILL_DIR/unit-review/final-report.cjs" --out "$OUT" --repo <checkout>
 
 It writes `$OUT/FINAL-REPORT.md` and `$OUT/final.json`, in English. Exit 3 means the report names gaps. In a base audit, the gap `The variant search did not run` comes from the passes left out, not from a failure: say so, and that `--deep` runs it.
 
-Then write `$OUT/RAPPORT.md`, in French unless the user asked for another language: the same report, translated from `final.json` and `FINAL-REPORT.md`, in the same order (findings by severity with file, line, attacker, impact and fix; primitives; facts for the owners; refuted and not security, one line each; gaps), with a header that gives the repository, the commit, the date, the mode (base or deep), the passes left out, and the model. Translate only: add no finding, drop none, change no severity or verdict. Never copy a secret value: the file and the line are enough.
+Then write `$OUT/RAPPORT.md`, in French unless the user asked for another language: the same report, translated from `final.json` and `FINAL-REPORT.md`, in the same order (findings by severity with file, line, attacker, impact and fix; primitives; facts for the owners; refuted and not security, one line each; gaps), with a header that gives the repository, the commit, the date, the mode (base or deep), the passes left out, the model, and the rubrics left out or cut, unit by unit (`lenses.rubrics_left_out` in `final.json`, the line `Rubrics left out or cut` of `FINAL-REPORT.md`): they are blind spots of the audit, so name each unit and each rubric. Translate only: add no finding, drop none, change no severity or verdict. Never copy a secret value: the file and the line are enough.
 
 ## 6. Tell the user
 

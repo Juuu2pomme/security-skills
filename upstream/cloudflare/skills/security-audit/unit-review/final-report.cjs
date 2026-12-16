@@ -120,7 +120,7 @@ function lenses(dir, passes) {
   const ran = passes.some((p) => p.data.kind === "history");
   const history = prompts ? { seeds: (prompts.history || {}).seeds || 0, prompts: prompts.packets.length, ran, reason: (prompts.history || {}).reason || null } : null;
   const round1 = items.find((i) => i.kind === "round1" && typeof i.invariants === "number");
-  return { companions, history, invariants: round1 ? round1.invariants : null };
+  return { companions, history, invariants: round1 ? round1.invariants : null, ...require("../security-skills/rubrics.cjs").leftOutLens(plan) }; // security-skills hook (UPSTREAM.md)
 }
 
 /** The lenses as one line of the report. A history lens that did not run is in the `Not run` or the `Ran, nothing to do` line. */
@@ -400,6 +400,7 @@ function runHeader(r, code) {
   if (r.steps.not_run.length) lines.push(`- Not run: ${r.steps.not_run.join("; ")}.`);
   if ((r.steps.nothing_to_do || []).length) lines.push(`- Ran, nothing to do (the script wrote no prompt): ${r.steps.nothing_to_do.join("; ")}.`);
   if (r.lenses) lines.push(`- Lenses: ${lensText(r.lenses)}.`);
+  if (r.lenses) lines.push(...require("../security-skills/rubrics.cjs").leftOutLines(r.lenses)); // security-skills hook (UPSTREAM.md)
   if (targetFiles.linkReport(r.symlinks)) lines.push(`- ${targetFiles.linkReport(r.symlinks)}.`);
   if (r.shallow) lines.push(`- ${planner.SHALLOW_NOTE}`);
   if (r.scope && r.scope.paths.length) lines.push(`- Scope: ${planner.scopeText(r.scope.paths, code)}. ${r.scope.out_of_scope ? `${r.scope.out_of_scope} finding${r.scope.out_of_scope === 1 ? "" : "s"} of the passes at a file outside the scope ${r.scope.out_of_scope === 1 ? "is" : "are"} not in this report.` : "No finding of a pass is outside it."}`);
