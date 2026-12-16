@@ -10,7 +10,7 @@ const test = require("node:test");
 
 const FULL = path.join(__dirname, "..", "plugins", "security", "skills", "full");
 const SCRIPT = path.join(FULL, "scripts", "repo-map.cjs");
-const CLOUDFLARE = path.join(FULL, "cloudflare");
+const CLOUDFLARE = path.join(FULL, ".cloudflare");
 
 process.env.GIT_CONFIG_GLOBAL = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gitconfig-")), "config");
 fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");

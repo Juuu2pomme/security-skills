@@ -7,6 +7,10 @@ description: Tell whether reported security findings are real. Takes one finding
 
 One finding or a whole report in, one verdict per finding out, each with its proof. The method lives in the brick; this command collects the findings, runs the brick, asks before any production check, and writes the report outside the repository.
 
+## Codex and other tools
+
+Installed with `npx skills`, the skills have no namespace and there is no Skill tool. Where this file says to call the Skill tool with "element-security:<name>", read `<name>/SKILL.md` in the directory that holds this skill's directory (`../<name>/SKILL.md` from this file), and follow it. `/security:<command>` is the skill `<command>` there (`$<command>` in Codex).
+
 ## Inputs
 
 - **Findings**: whatever the user gives. Pasted text, a file path (a report, a SARIF or JSON export, a PDF), the id of a Dependabot alert, or "the last audit" (the most recent `RAPPORT.md` or `FINAL-REPORT.md` under `~/security-audits/<repo>/`). If nothing is given, ask for it.

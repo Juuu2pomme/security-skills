@@ -9,7 +9,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const test = require("node:test");
 
 // The path that /security:full runs: the Cloudflare skill through the symlink of the plugin.
-const SKILL = path.join(__dirname, "..", "plugins", "security", "skills", "full", "cloudflare");
+const SKILL = path.join(__dirname, "..", "plugins", "security", "skills", "full", ".cloudflare");
 const CHECKLIST = path.join(__dirname, "..", "plugins", "element-security", "skills", "checklist");
 const DATA_MARKER = "=== REVIEW DATA ===";
 

@@ -232,13 +232,41 @@ class CheckPluginsTest(unittest.TestCase):
         self.assertNotIn("web-sessions.md", result.stdout)
 
     def test_symlink_into_the_mirror_passes_and_links_through_it_resolve(self):
-        self.repo.link("plugins/element-security/skills/checklist/vibe-security", "../../../../upstream/vibe-security")
+        self.repo.link("plugins/element-security/skills/checklist/cloudflare", "../../../../upstream/cloudflare/skills")
         self.repo.write("plugins/element-security/skills/checklist/SKILL.md",
                         "---\nname: checklist\ndescription: C.\nuser-invocable: false\n---\n\n"
-                        "Read [sheet](vibe-security/SKILL.md).\n")
+                        "Read [script](cloudflare/plan-units.cjs).\n")
         self.repo.commit("link")
         result = self.repo.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_second_skill_inside_a_skill_folder_fails(self):
+        # Codex scans an installed skill folder recursively, through links: a SKILL.md
+        # in it becomes a second skill.
+        self.repo.link("plugins/security/skills/quick/vibe", "../../../../upstream/vibe-security")
+        self.repo.commit("link")
+        self.assertFailsNaming("plugins/security/skills/quick/vibe/SKILL.md", "Codex")
+
+    def test_a_second_skill_inside_a_hidden_folder_passes(self):
+        # Codex skips hidden folders: the linked skill travels with the command, unseen.
+        self.repo.link("plugins/security/skills/quick/.vibe", "../../../../upstream/vibe-security")
+        self.repo.commit("link")
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_npx_skills_finds_exactly_the_plugin_skills(self):
+        result = self.repo.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("npx skills : 2 skill(s) (checklist, quick)", result.stdout)
+
+    def test_a_skill_outside_the_plugins_that_npx_skills_would_install_fails(self):
+        # npx skills also reads skills/, .agents/skills/, .claude/skills/ and a SKILL.md at the root.
+        self.repo.write(".claude/skills/notes/SKILL.md", "---\nname: notes\ndescription: Local notes.\n---\n")
+        self.assertFailsNaming(".claude/skills/notes/SKILL.md", "npx skills")
+
+    def test_a_skill_at_the_root_hides_the_plugins_from_npx_skills(self):
+        self.repo.write("SKILL.md", "---\nname: root\ndescription: Root skill.\n---\n")
+        self.assertFailsNaming("npx skills ne trouverait pas le skill quick")
 
     def test_absolute_symlink_fails(self):
         self.repo.link("plugins/element-security/skills/checklist/vibe-security",

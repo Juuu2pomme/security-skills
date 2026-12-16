@@ -24,7 +24,7 @@
  *               Only the findings without a verdict are checked, as in Cloudflare's merge
  *   --report    the findings.json of the unit review, for the scope and the threat model (default: --findings)
  *   --repo      the checkout: a prompt gives the threat model file of the plan
- *   --skill     Cloudflare's skill directory, the pinned copy of the run (default: the `cloudflare` link of this skill)
+ *   --skill     Cloudflare's skill directory, the pinned copy of the run (default: the `.cloudflare` link of this skill)
  *   --method    the directory of the element-security:verify-finding skill (default: found beside this skill)
  *   --batch     findings in one prompt of the method (default BATCH)
  *
@@ -63,7 +63,7 @@ function parseArgs(argv) {
   if (!Number.isInteger(opts.batch) || opts.batch < 1) throw new Error("--batch: a positive whole number");
   const need = opts.command === "prompts" ? ["findings", "out"] : ["check", "replies", "out"];
   for (const k of need) if (!opts[k]) throw new Error(`--${k} is required`);
-  opts.skill = opts.skill || path.join(__dirname, "..", "cloudflare");
+  opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
   opts.report = opts.report || opts.findings;
   return opts;
 }

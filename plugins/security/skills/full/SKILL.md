@@ -7,9 +7,13 @@ disable-model-invocation: true
 
 # /security:full
 
-You drive the full audit of Cloudflare's security-audit skill on the user's repository. The procedure and the scripts are Cloudflare's: they sit in the `cloudflare/` directory beside this file. This file says which of their steps to run, what to ask first, where to write, and how to report.
+You drive the full audit of Cloudflare's security-audit skill on the user's repository. The procedure and the scripts are Cloudflare's: they sit in the hidden `.cloudflare/` directory beside this file (hidden so that Codex does not list Cloudflare's own `SKILL.md` as a second skill). This file says which of their steps to run, what to ask first, where to write, and how to report.
 
 `FULL_DIR` is the directory that holds this file. The checkout is the repository of the session, or the path the user names.
+
+## Codex and other tools
+
+Installed with `npx skills`, the skills have no namespace and there is no Skill tool. Where this file says to call the Skill tool with "element-security:<name>", read `<name>/SKILL.md` in the directory that holds this skill's directory (`../<name>/SKILL.md` from this file), and follow it. `/security:<command>` is the skill `<command>` there (`$<command>` in Codex).
 
 ## Arguments
 
@@ -41,7 +45,7 @@ Show the user, in French: the output directory, the second check (findings of me
 ```bash
 OUT="<the output directory that plan-full.cjs printed>"
 mkdir -p "$OUT"
-cp -RL "$FULL_DIR/cloudflare" "$OUT/skill"
+cp -RL "$FULL_DIR/.cloudflare" "$OUT/skill"
 SKILL_DIR="$OUT/skill"
 ```
 
@@ -63,7 +67,12 @@ Run the steps that `plan-full.cjs` listed, in its order, and no other. The scrip
 | chain step (`--deep`) | `Chain step`, then `Second check` below for its new findings |
 | chain search | `Chain search` below, after every other step and its second check |
 
-- **Agents.** Start them as `UNIT-REVIEW.md` (`In an agent session`, step 2) and `DELEGATION.md` (`Notes for each harness`) say for your harness: read-only reviewers, the model of the session, effort high. In Claude Code, the `general-purpose` agent type with an explicit model. In Codex, `delegate/run-agents.cjs --harness codex`.
+- **Agents.** Start them as `UNIT-REVIEW.md` (`In an agent session`, step 2) and `DELEGATION.md` (`Notes for each harness`) say for your harness: read-only reviewers, the model of the session, effort high. In Claude Code, the `general-purpose` agent type with an explicit model. In Codex, never native subagents (they keep the write access of the session): `Reviewers under Codex` below. Where a step below says `With delegate/run-agents.cjs`, its `--packets`, `--replies`, `--marker` and `--read` options go to that command.
+- **Reviewers under Codex.** `codex-reviewers.cjs` runs Cloudflare's `delegate/run-agents.cjs --harness codex`: each reviewer is a `codex exec` in its read-only sandbox (no write, no network), and no reviewer starts before a self-test of the same model passed in `$OUT`.
+  1. Once, after the user's go of step 2: `node "$FULL_DIR/scripts/codex-reviewers.cjs" self-test --out "$OUT" --repo <checkout> --model <the model of the session, as Codex names it> --skill "$SKILL_DIR"`. Add `--launcher "<command>"` when this session's Codex is not the `codex` of `PATH` (for example `codex --profile audit`). Without `--yes` it prints what it would start and exits 4: show that line, and run it again with `--yes`. Exit 0: tell the user what run-agents printed: each reviewer keeps a shell inside a read-only sandbox, and can read outside the named directories.
+  2. For the agents of each step: `node "$FULL_DIR/scripts/codex-reviewers.cjs" run --out "$OUT" --packets <dir> --replies <dir> --marker "<line>" --repo <checkout> --model <same model> --skill "$SKILL_DIR" --yes`, plus `--read "$OUT/map"` where the step says so, and the same `--launcher`. For the unit review: `--packets "$OUT/plan/packets" --replies "$OUT/results" --marker "=== REVIEW DATA ==="`. Exit 3: it names the prompts without a reply; run it again for them (`--only <name>`) once the user agrees.
+  3. Exit 5: the self-test failed, or did not pass for this model. Start no reviewer: show the line `self-test:` of the log, and stop the audit.
+  4. Exit 6: this command ran inside the sandbox of the session, where a nested `codex exec` cannot start. Run the same command again outside the sandbox, by asking the user to approve that one command (escalated permissions). When the user declines, stop, and say that `/security:full` needs that approval under Codex, or Claude Code. Never ask the user to start the session with `--sandbox danger-full-access` on their own machine: Cloudflare keeps that mode for a disposable container or VM.
 - **Repository map.** Our step, before the plan of the units: one agent reads the whole repository and maps the identities the code acts with and their rights, the tools a model can call, the places where text is written then read by a prompt, the outputs, and the chains across files. The unit packets and the cross-unit prompts point to the map, so that a chain whose parts sit in several units is seen.
   1. `node "$FULL_DIR/scripts/repo-map.cjs" prompt --repo <checkout> --out "$OUT/map" --skill "$SKILL_DIR"`, with the `--scope` and `--exclude` options of the plan.
   2. Start one read-only agent, as for a unit, with the prompt `$OUT/map/prompt/map.md` (data marker `=== MAP DATA ===`). Save its reply in `$OUT/map/replies/map.txt`. With `delegate/run-agents.cjs`: `--packets "$OUT/map/prompt" --replies "$OUT/map/replies" --marker "=== MAP DATA ==="`.

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Security full"
+  short_description: "Full security audit with read-only reviewer agents. Asks before it starts."
+
+# Like disable-model-invocation in SKILL.md: the audit starts many agents, so only the user starts it ($full).
+policy:
+  allow_implicit_invocation: false

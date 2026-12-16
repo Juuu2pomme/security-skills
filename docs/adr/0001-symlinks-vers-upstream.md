@@ -20,7 +20,9 @@ Un skill atteint un fichier amont par un **lien symbolique relatif placé dans s
 
 On lie le plus petit dossier utile (ici les fiches, pas le skill vibe-security entier, pour ne pas exposer son `SKILL.md` comme un second skill).
 
-`scripts/check_structure.py` vérifie que chaque lien sous `plugins/` est relatif, reste dans le dépôt et mène à un fichier ou dossier existant, et que chaque lien Markdown relatif des plugins mène à un fichier, au travers de ces liens compris. Une fusion amont qui renomme une fiche fait donc échouer la CI au lieu de casser un skill en silence.
+Quand le dossier utile contient malgré tout un `SKILL.md`, le lien porte un nom caché. C'est le cas de `/security:full`, qui a besoin du dossier entier du skill de Cloudflare : `plugins/security/skills/full/.cloudflare`. Une fois installé par `npx skills`, le dossier d'un skill est copié avec le contenu de ses liens, et Codex le parcourt récursivement (6 niveaux) : un `SKILL.md` sous `full/cloudflare/` y deviendrait un sixième skill, `security-audit`, vérifié sur une installation depuis GitHub. Codex écarte les dossiers cachés (`codex-rs/ext/skills/src/loader/discovery.rs`) ; `npx skills` et Claude Code les copient (vérifié dans le cache d'un plugin installé).
+
+`scripts/check_structure.py` vérifie que chaque lien sous `plugins/` est relatif, reste dans le dépôt et mène à un fichier ou dossier existant, et que chaque lien Markdown relatif des plugins mène à un fichier, au travers de ces liens compris. Une fusion amont qui renomme une fiche fait donc échouer la CI au lieu de casser un skill en silence. Il vérifie aussi qu'aucun `SKILL.md` n'est visible sous le dossier d'un skill hors des dossiers cachés, et que `npx skills` trouverait exactement les skills des deux plugins.
 
 ## Options écartées
 
@@ -32,4 +34,5 @@ On lie le plus petit dossier utile (ici les fiches, pas le skill vibe-security e
 
 - Sous Windows, git ne crée de vrais liens symboliques qu'avec `core.symlinks` et le mode développeur ; sans eux, un clone a des fichiers texte à la place, peut-être aussi le clone que fait l'outil d'installation. Ce cas n'est pas vérifié.
 - Un marketplace ajouté depuis un dossier local charge les plugins sur place : les liens se résolvent directement.
+- `npx skills add <dossier local>` ne copie pas les liens qui sortent du dossier du skill : seule une source clonée (GitHub) prend la racine du dépôt comme limite. Une installation de test depuis un dossier local arrive donc sans les fichiers amont.
 - Les scripts de Cloudflare préviennent quand leur dossier est atteint par un lien symbolique, et sa procédure demande alors d'en faire une copie (`cp -rL`) avant l'audit. Les skills qui lancent ces scripts en tiennent compte.

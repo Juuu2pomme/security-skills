@@ -144,6 +144,8 @@ def check_plugins(root):
     check_manifests(root, errors)
     skills = plugin_skills(root, errors)
     check_unique_names(skills, errors)
+    nested_skills(root, skills, errors)
+    check_npx_discovery(root, skills, errors)
     check_references(root, skills, errors)
     return errors
 
@@ -161,6 +163,92 @@ def check_unique_names(skills, errors):
         if len(refs) > 1:
             errors.append(f"nom de skill {name} utilisé plusieurs fois ({', '.join(refs)}) : "
                           "npx skills n'a pas d'espace de noms")
+
+
+def skill_name(skill_md):
+    m = FRONTMATTER.match(skill_md.read_text(encoding="utf-8"))
+    name = m and re.search(r"^name:\s*(\S+)", m.group(1), re.M)
+    return name.group(1).strip("\"'") if name and re.search(r"^description:", m.group(1), re.M) else None
+
+
+def skill_dirs_in(container, max_depth):
+    """Dossiers de skill sous `container`, comme `npx skills` : on s'arrête au premier SKILL.md,
+    sans suivre les liens de dossier ni entrer dans node_modules, .git, __pycache__."""
+    found = []
+    for child in sorted(container.iterdir()) if container.is_dir() else []:
+        if not child.is_dir() or child.is_symlink():
+            continue
+        if (child / "SKILL.md").is_file():
+            found.append(child / "SKILL.md")
+        elif max_depth > 1 and child.name not in ("node_modules", ".git", "__pycache__"):
+            found += skill_dirs_in(child, max_depth - 1)
+    return found
+
+
+def npx_skills_discovery(root):
+    """Les skills que `npx skills add <dépôt>` proposerait, nom -> SKILL.md, le premier nom trouvé gagnant.
+
+    Reproduit `src/skills/discovery.ts` de vercel-labs/skills (commit aa68c18) : un SKILL.md à la racine
+    masque tout le reste ; sinon les dossiers de skills (`skills/`, `.<outil>/skills/`, ...) sur 3 niveaux,
+    puis `<source>/skills/*` de chaque plugin du marketplace, sur 1 niveau.
+    """
+    if (root / "SKILL.md").is_file():
+        return {skill_name(root / "SKILL.md") or "?": root / "SKILL.md"}
+    containers = [root / "skills", root / "agent" / "skills", root / "data" / "skills"]
+    containers += sorted(p for p in root.glob(".*/skills") if p.parent.name != ".git")
+    containers += sorted(root.glob(".*/*/skills"))
+    candidates = skill_dirs_in(root, 1)
+    for container in containers:
+        candidates += skill_dirs_in(container, 3)
+    try:
+        plugins = json.loads((root / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["plugins"]
+    except (OSError, ValueError, KeyError, TypeError):
+        plugins = []
+    for plugin in plugins:
+        source = plugin.get("source") if isinstance(plugin, dict) else None
+        if isinstance(source, str) and source.startswith("./"):
+            candidates += skill_dirs_in(root / source / "skills", 1)
+    discovered = {}
+    for skill_md in candidates:
+        name = skill_name(skill_md)
+        if name and name not in discovered:
+            discovered[name] = skill_md
+    return discovered
+
+
+def check_npx_discovery(root, skills, errors):
+    """`npx skills` propose exactement les skills des deux plugins, ni plus ni moins."""
+    discovered = npx_skills_discovery(root)
+    print(f"[INFO] npx skills : {len(discovered)} skill(s) ({', '.join(sorted(discovered))})")
+    ours = {ref.split(":", 1)[1] for ref in skills}
+    for name, skill_md in sorted(discovered.items()):
+        if name not in ours:
+            errors.append(f"{skill_md.relative_to(root).as_posix()}: npx skills installerait ce skill ({name}), "
+                          "qui n'est dans aucun plugin")
+    for name in sorted(ours - set(discovered)):
+        errors.append(f"npx skills ne trouverait pas le skill {name}")
+
+
+CODEX_SCAN_DEPTH = 6
+
+
+def nested_skills(root, skills, errors):
+    """Un dossier de skill ne contient pas d'autre SKILL.md visible.
+
+    `npx skills` copie le dossier entier, liens déréférencés, et Codex le parcourt ensuite
+    récursivement (6 niveaux, liens suivis, dossiers cachés écartés) : un SKILL.md de plus
+    y devient un second skill. On place donc un skill amont lié sous un dossier caché
+    (`full/.cloudflare`).
+    """
+    for skill_md in skills.values():
+        folder = skill_md.parent
+        for dirpath, dirnames, filenames in os.walk(folder, followlinks=True):
+            depth = len(pathlib.Path(dirpath).relative_to(folder).parts)
+            dirnames[:] = [] if depth >= CODEX_SCAN_DEPTH else sorted(d for d in dirnames if not d.startswith("."))
+            if depth and "SKILL.md" in filenames:
+                rel = (pathlib.Path(dirpath) / "SKILL.md").relative_to(root).as_posix()
+                errors.append(f"{rel}: Codex le verrait comme un skill de plus une fois installé "
+                              "(le placer sous un dossier caché)")
 
 
 def broken_links(root):

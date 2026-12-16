@@ -8,7 +8,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 
 const FULL = path.join(__dirname, "..", "plugins", "security", "skills", "full");
 const SECOND_CHECK = path.join(FULL, "scripts", "second-check.cjs");
-const CLOUDFLARE = path.join(FULL, "cloudflare");
+const CLOUDFLARE = path.join(FULL, ".cloudflare");
 
 process.env.GIT_CONFIG_GLOBAL = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "gitconfig-")), "config");
 fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "");

@@ -19,7 +19,7 @@
  *   --repo     the checkout to map
  *   --out      the directory of the map, outside the checkout (for example $OUT/map)
  *   --scope, --exclude  the paths of the audit, as given to plan-units.cjs
- *   --skill    Cloudflare's skill directory, the pinned copy of the run (default: the `cloudflare` link of this skill)
+ *   --skill    Cloudflare's skill directory, the pinned copy of the run (default: the `.cloudflare` link of this skill)
  *
  * Exit status: 0 done. 3 (accept) the reply holds no usable map: run the agent again. 2 usage or file error.
  * The script reads files and runs `git ls-files` and `git rev-parse`. It runs no code of the repository.
@@ -96,7 +96,7 @@ function parseArgs(argv) {
   }
   const need = opts.command === "prompt" ? ["repo", "out"] : ["reply", "out"];
   for (const k of need) if (!opts[k]) throw new Error(`--${k} is required`);
-  opts.skill = opts.skill || path.join(__dirname, "..", "cloudflare");
+  opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
   return opts;
 }
 

@@ -23,7 +23,7 @@ The caller says which mode. Without a word on it, run **full**.
 
 - Normalise every finding into the record of [the input format](input-format.md), whatever its source, before step 1. Keep the source's own id.
 - Return one verdict record per finding, plus the batch summary and the chains, as [the output format](output-format.md) says. The caller decides where to write it; this brick writes no file.
-- Severity uses the scale of the common checklist (`critique`, `haute`, `moyenne`, `basse`). If the caller has not loaded it, call the Skill tool with "element-security:checklist" and read its section 2 only.
+- Severity uses the scale of the common checklist (`critique`, `haute`, `moyenne`, `basse`). If the caller has not loaded it, call the Skill tool with "element-security:checklist" and read its section 2 only (with no Skill tool, as in Codex: `../checklist/SKILL.md` from this file).
 
 ## Step 1: restate the claim
 

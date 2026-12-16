@@ -3,7 +3,7 @@
 
 /**
  * The plan of /security:full: the steps of the audit, the estimate, the questions to ask before the start, and the
- * output directory. It runs Cloudflare's advise.cjs (through the `cloudflare` link of this skill) and keeps the base
+ * output directory. It runs Cloudflare's advise.cjs (through the `.cloudflare` link of this skill) and keeps the base
  * audit, or, with --deep, the base audit and the advanced passes. It adds our steps: the repository map first
  * (repo-map.cjs), the chain search last (chain-search.cjs). The second check of each step is ours (second-check.cjs):
  * the findings of medium and above go to the verification method, 5 in one agent (second-check.cjs BATCH), the low
@@ -33,7 +33,7 @@ const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const CLOUDFLARE = path.join(__dirname, "..", "cloudflare");
+const CLOUDFLARE = path.join(__dirname, "..", ".cloudflare");
 const ADVISE = path.join(CLOUDFLARE, "advise.cjs");
 const { COST } = require(ADVISE);
 const { LIMITS: MERGE_LIMITS } = require(path.join(CLOUDFLARE, "unit-review", "merge-units.cjs"));

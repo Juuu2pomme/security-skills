@@ -18,6 +18,7 @@ Ces sources ont inspiré une méthode, réécrite dans nos mots. Aucun texte n'e
 | Méthode | Source | Licence | Commit lu | Où |
 |---|---|---|---|---|
 | Vérification d'une faille (`fp-check`) : reformulation, suivi de la donnée, avocat du diable, deux voies, chaînes en lot | [trailofbits/skills](https://github.com/trailofbits/skills), plugin `fp-check` | CC BY-SA 4.0 | `c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5` (10/12/2026) | `plugins/element-security/skills/verify-finding/` |
+| Fiche « agents IA » et carte des entrées : identités et leurs droits, outils d'un modèle, textes écrits puis lus par un prompt | [CybeDefend/cybedefend](https://github.com/CybeDefend/cybedefend) | AGPL-3.0 | `ffa25ee190c208440c519d31b32dd8172930f9ed` (08/12/2026) | `plugins/element-security/skills/checklist/ai-chains.md`, `plugins/security/skills/full/scripts/repo-map.cjs` |
 
 ## Règle
 

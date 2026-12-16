@@ -18,7 +18,7 @@
  *   --repo     the checkout, named in the prompt
  *   --dir      where to write c001.md and items.json (default <out>/chain-search/prompts)
  *   --map      the repository map (default <out>/map/repo-map.json; none when it does not exist)
- *   --skill    Cloudflare's skill directory, the pinned copy of the run (default: the `cloudflare` link of this skill)
+ *   --skill    Cloudflare's skill directory, the pinned copy of the run (default: the `.cloudflare` link of this skill)
  *
  * With fewer than 2 weaknesses and no chain of the map or of the checkers, it writes no prompt: items.json gives the
  * reason, and the final report lists the chain step under "Ran, nothing to do".
@@ -107,7 +107,7 @@ function parseArgs(argv) {
     i += 1;
   }
   if (!opts.out) throw new Error("--out is required");
-  opts.skill = opts.skill || path.join(__dirname, "..", "cloudflare");
+  opts.skill = opts.skill || path.join(__dirname, "..", ".cloudflare");
   opts.dir = opts.dir || path.join(opts.out, "chain-search", "prompts");
   opts.map = opts.map || path.join(opts.out, "map", "repo-map.json");
   return opts;

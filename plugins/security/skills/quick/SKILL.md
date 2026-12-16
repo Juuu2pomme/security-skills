@@ -7,6 +7,10 @@ description: Quick security audit of a repository in about five minutes, by a si
 
 One agent, the whole repository, about five minutes. No subagents, no Docker, no tool the user must install. The report goes outside the repository.
 
+## Codex and other tools
+
+Installed with `npx skills`, the skills have no namespace and there is no Skill tool. Where this file says to call the Skill tool with "element-security:<name>", read `<name>/SKILL.md` in the directory that holds this skill's directory (`../<name>/SKILL.md` from this file), and follow it. `/security:<command>` is the skill `<command>` there (`$<command>` in Codex).
+
 ## Inputs
 
 - **Repository**: the git root of the current directory, unless the user names another path.
