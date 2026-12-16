@@ -63,6 +63,17 @@ class InstructionsOnly(unittest.TestCase):
         self.assertTrue(decide(diff, conflicts=[], ci="success").merge)
 
 
+    def test_script_that_only_adds_comments_quoting_risky_calls_merges(self):
+        cases = {
+            SCAN_DEPS: ["// Avoid fetch( here: the scan must stay offline.", "/* no child_process.exec( */"],
+            "upstream/cloudflare/bench/run.py": ["# requests.get(url) was removed on purpose"],
+            "upstream/vibe-security/tools/sync.sh": ["# curl -s https://example.net is not needed"],
+        }
+        for path, lines in cases.items():
+            with self.subTest(path=path):
+                self.assertTrue(decide(file_diff(path, lines), conflicts=[], ci="success").merge)
+
+
 class Conflict(unittest.TestCase):
     def test_conflict_stops_with_the_conflicted_path(self):
         diff = file_diff(SKILL_MD, ["New wording."], ["Old wording."])
@@ -116,6 +127,18 @@ class RiskyScript(unittest.TestCase):
             for line in lines:
                 with self.subTest(line=line):
                     self.assertStops("network", path, [line])
+
+    def test_code_next_to_or_looking_like_a_comment_still_counts(self):
+        cases = [
+            ("network", SCAN_DEPS, "const res = await fetch(url); // offline"),
+            ("network", SCAN_DEPS, "/* offline */ fetch(url);"),
+            ("network", SCAN_DEPS, "#res = fetch(url);"),
+            ("network", SCAN_DEPS, " * fetch(url)"),
+            ("network", "upstream/cloudflare/bench/run.py", "// fetch(url)"),
+        ]
+        for kind, path, line in cases:
+            with self.subTest(line=line):
+                self.assertStops(kind, path, [line])
 
     def test_file_write(self):
         cases = {

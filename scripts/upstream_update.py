@@ -1,55 +1,59 @@
 #!/usr/bin/env python3
-"""Mise à jour automatique de l'amont : la décision de fusion, et la mise à jour de UPSTREAM.md.
+"""Automatic upstream update: the merge decision, and the update of UPSTREAM.md.
 
-`decide(diff, conflicts, ci)` est une fonction pure. Elle reçoit la différence entre l'ancienne et la
-nouvelle branche miroir (`git diff --no-renames --no-ext-diff --no-textconv`), la liste des fichiers
-en conflit lors de la fusion dans `main` et le résultat de la CI (`success`, `failure`, `cancelled`,
-`skipped`). Elle répond « fusionner » ou « s'arrêter », avec chaque raison.
+`decide(diff, conflicts, ci)` is a pure function. It takes the difference between the old and the new
+mirror branch (`git diff --no-renames --no-ext-diff --no-textconv`), the list of files in conflict
+when merging into `main`, and the CI result (`success`, `failure`, `cancelled`, `skipped`). It answers
+"merge" or "stop", with every reason.
 
-Elle s'arrête si :
-- `conflict` : la fusion dans `main` est en conflit ;
-- `ci` : la CI n'est pas verte (rouge, annulée ou pas lancée) ; une CI sautée parce qu'une autre
-  raison arrête déjà la mise à jour n'ajoute rien ;
-- `outside` : la différence touche un fichier hors de `upstream/cloudflare/` et `upstream/vibe-security/` ;
-- `binary` : un fichier binaire change (illisible, donc non vérifiable) ;
-- `symlink` : un lien symbolique apparaît ou change de cible (il peut pointer hors du dossier) ;
-- `unreadable` : le texte reçu n'est pas une différence git ;
-- `network`, `write`, `command` : un script gagne un appel réseau, une écriture de fichier ou une
-  commande système (voir plus bas).
+It stops on:
+- `conflict`: the merge into `main` conflicts;
+- `ci`: the CI is not green (red, cancelled or not run); a CI skipped because another reason already
+  stops the update adds nothing;
+- `outside`: the difference touches a file outside `upstream/cloudflare/` and `upstream/vibe-security/`;
+- `binary`: a binary file changes (unreadable, so not checkable);
+- `symlink`: a symbolic link appears or changes target, new or existing (it may point outside the folder);
+- `unreadable`: the text received is not a git diff;
+- `network`, `write`, `command`: a script gains a network call, a file write or a system command
+  (see below).
 
-Heuristiques des scripts, volontairement prudentes : dans le doute, on s'arrête et un humain relit.
-- Est un script : une extension de code (`.js`, `.cjs`, `.mjs`, `.ts`, `.py`, `.rb`, `.go`...), une
-  extension de shell (`.sh`, `.bash`, `.ps1`, `.bat`...), un `Dockerfile`, un `Makefile`, un fichier
-  rendu exécutable ou un fichier qui gagne une ligne `#!`. Le reste (Markdown, JSON, YAML, texte) est
-  de la consigne ou de la donnée : jamais exécuté par nos skills, il ne bloque pas. Une consigne
-  Markdown peut citer des commandes que l'agent lancera : le cahier des charges accepte ce risque,
-  couvert par la CI et l'étiquette `upstream-<date>` qui permet de revenir en arrière.
-- Seules les lignes ajoutées comptent : retirer un appel réseau ne bloque pas.
-- Les commentaires comptent aussi : un commentaire qui cite `fetch(` bloque. C'est voulu.
-- `network` : `fetch(`, `XMLHttpRequest`, `WebSocket`, les modules `http`, `https`, `net`, `tls`,
-  `dgram`, `dns`, `axios`, `urllib`, `requests`, `socket`, `httpx`, `curl`, `wget`, `nc`, `ssh`, et
-  toute URL littérale (`http://`, `https://`, `ws://`, `ftp://`).
-- `write` : toute écriture, création, suppression, copie ou changement de droits de fichier
-  (`writeFile`, `appendFile`, `createWriteStream`, `mkdir`, `rm`, `rename`, `chmod`, `open(..., "w")`,
-  `Path.write_text`, `shutil.*`, `os.remove`...). Une différence ne permet pas de prouver qu'une
-  écriture reste dans le dossier de sortie : toute écriture ajoutée compte comme une écriture hors de
-  ce dossier.
-- `command` : `child_process`, `exec`, `spawn`, `fork`, `eval`, `Function`, `require` ou `import`
-  dynamiques, `vm`, `subprocess`, `os.system`, `os.popen`, `__import__`, `importlib`, `pickle`,
-  `ctypes`. `exec(` compte même quand c'est `RegExp.exec` : faux positif accepté. Dans un shell, un
-  `Dockerfile`, un `Makefile` ou un fichier exécutable sans extension de code, toute ligne ajoutée
-  qui n'est ni vide ni un commentaire est une commande, et rendre un fichier exécutable en est une.
+Script heuristics, deliberately conservative: when in doubt, stop and let a human read.
+- A script is: a code extension (`.js`, `.cjs`, `.mjs`, `.ts`, `.py`, `.rb`, `.go`...), a shell
+  extension (`.sh`, `.bash`, `.ps1`, `.bat`...), a `Dockerfile`, a `Makefile`, an executable file
+  (made executable, or already executable: the mode is read from `new mode`, `new file mode` and the
+  `index a..b <mode>` line) or a file that gains a `#!` line. The rest (Markdown, JSON, YAML, text) is
+  instructions or data: never run by our skills, it does not stop. A Markdown instruction may quote
+  commands the agent will run: the spec accepts that risk, covered by the CI and the
+  `upstream-<date>` tag that allows a rollback.
+- Only added lines count: removing a network call does not stop.
+- An added line that is only a comment does not count: `//` or a `/* ... */` closed on the same line
+  in C-like languages (JS, TS, Go, Rust, Java, Kotlin, Swift, PHP), `--` in Lua, `#` in Python, Ruby,
+  Perl, shells, Dockerfiles, Makefiles and extensionless executables (a `#!` line is not a comment).
+  Everything else still counts: code followed by a comment, a line inside a multi-line block comment
+  (a diff cannot tell it from a string), `#` in JS (private fields).
+- `network`: `fetch(`, `XMLHttpRequest`, `WebSocket`, the modules `http`, `https`, `net`, `tls`,
+  `dgram`, `dns`, `axios`, `urllib`, `requests`, `socket`, `httpx`, `curl`, `wget`, `nc`, `ssh`, and
+  any literal URL (`http://`, `https://`, `ws://`, `ftp://`).
+- `write`: any write, creation, deletion, copy or permission change of a file (`writeFile`,
+  `appendFile`, `createWriteStream`, `mkdir`, `rm`, `rename`, `chmod`, `open(..., "w")`,
+  `Path.write_text`, `shutil.*`, `os.remove`...). A diff cannot prove that a write stays inside the
+  output folder: any added write counts as a write outside it.
+- `command`: `child_process`, `exec`, `spawn`, `fork`, `eval`, `Function`, dynamic `require` or
+  `import`, `vm`, `subprocess`, `os.system`, `os.popen`, `__import__`, `importlib`, `pickle`,
+  `ctypes`. `exec(` counts even as `RegExp.exec`: accepted false positive. In a shell file, a
+  `Dockerfile`, a `Makefile` or an executable without a code extension, every added line that is
+  neither empty nor a comment is a command, and making a file executable is one.
 
-Conséquence : les scripts de Cloudflare écrivent des fichiers, appellent le réseau et lancent git ;
-presque toute modification d'un de ces scripts ouvre une PR au lieu de fusionner. Seules les
-mises à jour de consignes, de données et de scripts sans ces appels fusionnent seules.
+Consequence: Cloudflare's scripts write files, call the network and run git; almost any change to one
+of them opens a PR instead of merging. Only updates of instructions, data and scripts without such
+calls merge on their own.
 
-Ligne de commande (utilisée par `.github/workflows/upstream-update.yml`) :
-  upstream_update.py decide --diff FICHIER --conflicts FICHIER --ci RÉSULTAT --report FICHIER
-      écrit `merge` ou `stop` sur la sortie standard, et les raisons en Markdown dans --report.
+Command line (used by `.github/workflows/upstream-update.yml`):
+  upstream_update.py decide --diff FILE --conflicts FILE --ci RESULT --report FILE
+      prints `merge` or `stop` on standard output, and the reasons in Markdown (French) in --report.
   upstream_update.py set-base-commit --upstream-md UPSTREAM.md --folder upstream/cloudflare/ \\
-      --sha SHA --date AAAA-MM-JJ
-      remplace le commit de base de ce dossier dans le tableau des sources.
+      --sha SHA --date YYYY-MM-DD
+      replaces the base commit of this folder in the sources table.
 """
 import argparse
 import codecs
@@ -109,6 +113,13 @@ COMMAND = [
 ]
 
 RISK_FAMILIES = (("network", NETWORK), ("write", WRITE), ("command", COMMAND))
+
+SLASH_COMMENT_EXTENSIONS = {
+    ".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx",
+    ".go", ".rs", ".java", ".kt", ".swift", ".php",
+}
+DASH_COMMENT_EXTENSIONS = {".lua"}
+HASH_COMMENT_EXTENSIONS = {".py", ".pyw", ".rb", ".pl"} | (SHELL_EXTENSIONS - {".bat", ".cmd"})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -179,6 +190,30 @@ def _kind_of_file(change):
     return "other"
 
 
+def _is_pure_comment(line, ext):
+    """True when the whole line is a comment in the language of `ext` ('' for extensionless files)."""
+    stripped = line.strip()
+    if ext in SLASH_COMMENT_EXTENSIONS:
+        if stripped.startswith("//"):
+            return True
+        if stripped.startswith("/*"):
+            close = stripped.find("*/", 2)
+            return close != -1 and not stripped[close + 2:].strip()
+        return False
+    if ext in DASH_COMMENT_EXTENSIONS:
+        return stripped.startswith("--")
+    if ext in HASH_COMMENT_EXTENSIONS or ext == "":
+        return stripped.startswith("#") and not stripped.startswith("#!")
+    return False
+
+
+def _code_lines(change):
+    """The added lines of `change` minus those that are only a comment."""
+    name = posixpath.basename(change.path)
+    ext = posixpath.splitext(name)[1].lower()
+    return [line for line in change.added if not _is_pure_comment(line, ext)]
+
+
 def _first_command_line(lines):
     for line in lines:
         stripped = line.strip()
@@ -212,8 +247,9 @@ def decide(diff, conflicts, ci):
         file_kind = _kind_of_file(change)
         if file_kind == "other":
             continue
+        code = _code_lines(change)
         for kind, patterns in RISK_FAMILIES:
-            line = _first_match(patterns, change.added)
+            line = _first_match(patterns, code)
             if line is not None:
                 reasons.append(Reason(kind, change.path, line))
         if file_kind == "shell" and not any(r.kind == "command" and r.path == change.path for r in reasons):
