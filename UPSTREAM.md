@@ -6,7 +6,7 @@ Ce dépôt est un fork de deux sources. La branche `upstream` en garde des copie
 
 | Dossier | Dépôt | Licence | Commit de base |
 |---|---|---|---|
-| `upstream/cloudflare/` | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | MIT (`upstream/cloudflare/LICENSE`) | `0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9` (16/12/2026) |
+| `upstream/cloudflare/` | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) | MIT (`upstream/cloudflare/LICENSE`) | `ff8913ca900023b4b50b7d0db54fb9c321d7d29f` (17/12/2026) |
 | `upstream/vibe-security/` | [raroque/vibe-security-skill](https://github.com/raroque/vibe-security-skill) | MIT (`upstream/vibe-security/LICENSE`) | `850938f20f6915e7c3688d85c0a838f7909c87bb` (15/03/2026) |
 
 Chaque dossier contient l'arbre du commit de base tel quel : `git rev-parse upstream:upstream/cloudflare` donne le même arbre que le commit de base de Cloudflare dans son propre dépôt.
