@@ -223,6 +223,61 @@ class RiskyScript(unittest.TestCase):
             self.assertStops("command", "upstream/cloudflare/tools/run", ["echo hi"], new_file=True, mode="100755")
 
 
+def move_diff(old, new, lines, new_lines=None, mode="100644", new_mode=None, blob="a" * 40, new_blob=None):
+    """`git diff --no-renames --full-index` of a moved file: one deletion and one addition."""
+    new_lines = lines if new_lines is None else new_lines
+    zero = "0" * 40
+    return "\n".join([
+        f"diff --git a/{old} b/{old}", f"deleted file mode {mode}", f"index {blob}..{zero}",
+        f"--- a/{old}", "+++ /dev/null", f"@@ -1,{len(lines)} +0,0 @@", *[f"-{line}" for line in lines],
+        f"diff --git a/{new} b/{new}", f"new file mode {new_mode or mode}", f"index {zero}..{new_blob or blob}",
+        "--- /dev/null", f"+++ b/{new}", f"@@ -0,0 +1,{len(new_lines)} @@", *[f"+{line}" for line in new_lines],
+    ]) + "\n"
+
+
+class MovedFile(unittest.TestCase):
+    OLD = "upstream/cloudflare/examples/sparse-checkout/create-fixture.sh"
+    NEW = "upstream/cloudflare/skills/security-audit/examples/sparse-checkout/create-fixture.sh"
+    LINES = ["#!/bin/sh", "set -eu", "git init -q"]
+
+    def decide(self, *args, **kw):
+        return decide(move_diff(*args, **kw), conflicts=[], ci="success")
+
+    def test_script_moved_unchanged_merges(self):
+        self.assertEqual(self.decide(self.OLD, self.NEW, self.LINES).reasons, ())
+        self.assertEqual(self.decide(self.OLD, self.NEW, self.LINES, mode="100755").reasons, ())
+
+    def test_script_moved_and_changed_stops(self):
+        decision = self.decide(self.OLD, self.NEW, self.LINES, [*self.LINES, "curl -s https://example.net/x"], new_blob="b" * 40)
+        self.assertEqual(kinds(decision), ["command", "network"])
+
+    def test_script_moved_and_made_executable_stops(self):
+        self.assertEqual(kinds(self.decide(self.OLD, self.NEW, self.LINES, new_mode="100755")), ["command"])
+
+    def test_text_moved_to_a_script_name_stops(self):
+        for old, new in (("notes.md", "run.sh"), ("notes", "Makefile"), ("run.py", "run.sh")):
+            with self.subTest(old=old, new=new):
+                base = "upstream/cloudflare/"
+                self.assertEqual(kinds(self.decide(base + old, base + new, ["git init -q"])), ["command"])
+
+    def test_moved_symlink_stops(self):
+        decision = self.decide(self.OLD, self.NEW, ["../../shared.sh"], mode="120000")
+        self.assertIn("symlink", kinds(decision))
+
+    def test_move_from_outside_the_mirror_folders_stops(self):
+        decision = self.decide("scripts/create-fixture.sh", self.NEW, self.LINES)
+        self.assertIn("outside", kinds(decision))
+
+    def test_abbreviated_blob_ids_do_not_prove_a_move(self):
+        self.assertEqual(kinds(self.decide(self.OLD, self.NEW, self.LINES, blob="a" * 7)), ["command"])
+
+    def test_blob_ids_quoted_in_the_content_do_not_prove_a_move(self):
+        blob, zero = "b" * 40, "0" * 40
+        quoted = file_diff("upstream/cloudflare/tools/old.sh", [], removed=[f"index {blob}..{zero}", "deleted file mode 100644"])
+        added = move_diff(self.OLD, self.NEW, self.LINES, new_blob=blob)
+        self.assertEqual(kinds(decide(quoted + added, conflicts=[], ci="success")), ["command"])
+
+
 class UnexpectedChange(unittest.TestCase):
     def test_path_outside_the_mirror_folders_stops(self):
         for path in ("scripts/check_structure.py", ".github/workflows/ci.yml", "upstream/other/README.md"):
