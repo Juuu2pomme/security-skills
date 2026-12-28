@@ -2,7 +2,7 @@
 """Automatic upstream update: the merge decision, and the update of UPSTREAM.md.
 
 `decide(diff, conflicts, ci)` is a pure function. It takes the difference between the old and the new
-mirror branch (`git diff --no-renames --no-ext-diff --no-textconv`), the list of files in conflict
+mirror branch (`git diff --no-renames --full-index --no-ext-diff --no-textconv`), the list of files in conflict
 when merging into `main`, and the CI result (`success`, `failure`, `cancelled`, `skipped`). It answers
 "merge" or "stop", with every reason.
 
@@ -26,6 +26,9 @@ Script heuristics, deliberately conservative: when in doubt, stop and let a huma
   commands the agent will run: the spec accepts that risk, covered by the CI and the
   `upstream-<date>` tag that allows a rollback.
 - Only added lines count: removing a network call does not stop.
+- A file moved without any change does not count: same content (full blob id), same mode and same type
+  of file as a file deleted by the same update. A moved symbolic link still stops (its relative target
+  changes), and so does a file moved and edited.
 - An added line that is only a comment does not count: `//` or a `/* ... */` closed on the same line
   in C-like languages (JS, TS, Go, Rust, Java, Kotlin, Swift, PHP), `--` in Lua, `#` in Python, Ruby,
   Perl, shells, Dockerfiles, Makefiles and extensionless executables (a `#!` line is not a comment).
@@ -164,6 +167,10 @@ class FileChange:
     executable: bool = False
     symlink: bool = False
     binary: bool = False
+    # Whole files added or deleted only: "new" or "deleted", the mode, and the full blob id.
+    status: str = ""
+    mode: str = ""
+    blob: str = ""
 
 
 def _header_path(rest):
@@ -174,6 +181,11 @@ def _header_path(rest):
         return raw[2:]
     length = (len(rest) - 5) // 2
     return rest[2:2 + length]
+
+
+# The `index` line of a whole file added or deleted, with full blob ids (`--full-index`). An
+# abbreviated id is not accepted as proof that two files are identical.
+FULL_INDEX = re.compile(r"index (?P<old>[0-9a-f]{40,64})\.\.(?P<new>[0-9a-f]{40,64})")
 
 
 def parse_diff(diff):
@@ -189,11 +201,17 @@ def parse_diff(diff):
         elif in_hunk:
             if line.startswith("+"):
                 current.added.append(line[1:])
+        elif line.startswith("deleted file mode "):
+            current.status, current.mode = "deleted", line.rstrip().rsplit(" ", 1)[-1]
+        elif current.status and (ids := FULL_INDEX.fullmatch(line.rstrip())):
+            current.blob = ids["old"] if current.status == "deleted" else ids["new"]
         elif line.startswith(("new file mode ", "new mode ")) or re.match(r"index \S+ \d{6}$", line.rstrip()):
             # `index a..b <mode>` carries the mode of a file whose mode did not change.
             mode = line.rstrip().rsplit(" ", 1)[-1]
             current.executable = mode == "100755"
             current.symlink = mode == "120000"
+            if line.startswith("new file mode "):
+                current.status, current.mode = "new", mode
         elif line.startswith(("Binary files ", "GIT binary patch")):
             current.binary = True
     return files
@@ -210,6 +228,21 @@ def _kind_of_file(change):
     if change.executable or any(line.startswith("#!") for line in change.added):
         return "shell"
     return "other"
+
+
+def _is_unchanged_move(change, deleted):
+    """True when `change` is one of the `deleted` files at a new path: same content, mode and type."""
+    if change.status != "new" or not change.blob or change.symlink:
+        return False
+
+    def file_type(path):
+        ext = posixpath.splitext(posixpath.basename(path))[1].lower()
+        return ext, _kind_of_file(dataclasses.replace(change, path=path))
+
+    return any(
+        (old.blob, old.mode) == (change.blob, change.mode) and file_type(old.path) == file_type(change.path)
+        for old in deleted
+    )
 
 
 def _is_pure_comment(line, ext):
@@ -266,9 +299,12 @@ def decide(diff, conflicts, ci):
     changes = parse_diff(diff)
     if diff.strip() and not changes:
         reasons.append(Reason("unreadable", detail=diff.strip().splitlines()[0][:160]))
+    deleted = [change for change in changes if change.status == "deleted"]
     for change in changes:
         if not change.path.startswith(MIRROR_DIRS):
             reasons.append(Reason("outside", change.path))
+            continue
+        if _is_unchanged_move(change, deleted):
             continue
         if change.binary:
             reasons.append(Reason("binary", change.path))

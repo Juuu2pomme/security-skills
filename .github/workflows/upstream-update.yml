@@ -191,7 +191,7 @@ jobs:
           test "$(git rev-parse "origin/${CANDIDATE_BRANCH}")" = "$CANDIDATE"
           work="$RUNNER_TEMP/decision"
           mkdir -p "$work"
-          git diff --no-renames --no-ext-diff --no-textconv origin/upstream "$MIRROR" -- > "$work/upstream.diff"
+          git diff --no-renames --full-index --no-ext-diff --no-textconv origin/upstream "$MIRROR" -- > "$work/upstream.diff"
           status=0
           git merge-tree --write-tree --name-only --no-messages origin/main "$MIRROR" > "$work/merge-tree.txt" || status=$?
           case "$status" in
